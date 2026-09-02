@@ -2,6 +2,10 @@
 
 All notable changes to the package will be documented in this file.
 
+## Unreleased
+
+- Implement Gandi provider
+
 ## [v2.12.94](https://github.com/upmind-automation/provision-provider-domain-names/releases/tag/v2.12.94) - 2026-12-02
 
 - Add OpusDNS `setGlueRecord()` and `removeGlueRecord()`

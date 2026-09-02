@@ -2,6 +2,10 @@
 
 All notable changes to the package will be documented in this file.
 
+## Unreleased
+
+- Implement Gandi provider
+
 ## [v2.36.1](https://github.com/upmind-automation/provision-provider-domain-names/releases/tag/v2.36.1) - 2026-12-19
 
 - Update Realtime Register provider to add the `organization` field only when non-empty.

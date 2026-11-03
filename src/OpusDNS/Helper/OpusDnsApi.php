@@ -6,8 +6,9 @@ namespace Upmind\ProvisionProviders\DomainNames\OpusDNS\Helper;
 
 use Carbon\Carbon;
 use GuzzleHttp\Client;
-use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\NetworkException;
 use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\Exception\ResponseException;
 use GuzzleHttp\Promise\Create;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Promise\Utils as PromiseUtils;
@@ -130,7 +131,7 @@ class OpusDnsApi
             return $reason;
         }
 
-        if ($reason instanceof ConnectException) {
+        if ($reason instanceof NetworkException) {
             return ProvisionFunctionError::create('OpusDNS API connection failed: ' . $reason->getMessage(), $reason)
                 ->withData(['exception' => get_class($reason)]);
         }
@@ -154,7 +155,7 @@ class OpusDnsApi
      */
     protected function handleApiException(RequestException $e): ProvisionFunctionError
     {
-        $response = $e->getResponse();
+        $response = $e instanceof ResponseException ? $e->getResponse() : null;
         $statusCode = $response ? $response->getStatusCode() : 0;
         $responseBody = $response ? json_decode((string) $response->getBody(), true) : null;
 
@@ -704,7 +705,7 @@ class OpusDnsApi
     /**
      * Initiate a domain transfer.
      *
-     * @param array<string, ContactParams> $contacts Keyed by contact type
+     * @param array<string, ContactParams|null> $contacts Keyed by contact type
      * @return array API response
      */
     public function transferDomain(

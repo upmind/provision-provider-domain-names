@@ -222,8 +222,7 @@ class OpusDnsApiTest extends TestCase
             OpusDnsResponseFactory::jsonResponse($contactResponse),
             OpusDnsResponseFactory::jsonResponse($contactResponse),
             OpusDnsResponseFactory::jsonResponse($contactResponse),
-            // For glue records
-            OpusDnsResponseFactory::jsonResponse(['data' => []]),
+            // No glue record fetches: domain has no subordinate hosts
         ]);
 
         $result = $api->getDomainInfo('example.com');
@@ -258,7 +257,6 @@ class OpusDnsApiTest extends TestCase
             // Each contact_id in the array triggers a GET /contacts/{id} call
             OpusDnsResponseFactory::jsonResponse($contactResponse), // registrant lookup
             OpusDnsResponseFactory::jsonResponse($contactResponse), // admin lookup
-            OpusDnsResponseFactory::jsonResponse(['data' => []]), // glue records
         ]);
 
         $result = $api->getDomainInfo('example.com');
@@ -282,6 +280,77 @@ class OpusDnsApiTest extends TestCase
         $this->assertEquals('example.com', $result['domain']);
         // Should only have 1 requests: domain info (no glue record fetch)
         $this->assertCount(1, $this->requestHistory);
+    }
+
+    // =========================================================================
+    // Glue Records (Host Objects) Tests
+    // =========================================================================
+
+    public function test_get_domain_info_fetches_glue_records_from_domain_hosts(): void
+    {
+        $hostId1 = OpusDnsResponseFactory::typeId('host', '01h455vb4pex5vsknk084sn02q');
+        $hostId2 = OpusDnsResponseFactory::typeId('host', '01h455vb4pex5vsknk084sn02r');
+
+        $domainResponse = OpusDnsResponseFactory::domainResponse([
+            'name' => 'example.com',
+            'contacts' => [],
+            'hosts' => [
+                ['host_id' => $hostId1],
+                ['host_id' => $hostId2],
+            ],
+        ]);
+
+        $api = $this->createApiWithMockedResponses([
+            OpusDnsResponseFactory::jsonResponse($domainResponse),
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::hostResponse([
+                'host_id' => $hostId1,
+                'hostname' => 'ns1.example.com',
+                'ip_addresses' => ['192.0.2.53', '2001:db8::53'],
+            ])),
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::hostResponse([
+                'host_id' => $hostId2,
+                'hostname' => 'ns2.example.com',
+                'ip_addresses' => ['192.0.2.54'],
+            ])),
+        ]);
+
+        $result = $api->getDomainInfo('example.com');
+
+        // 1 domain request + 1 request per host
+        $this->assertCount(3, $this->requestHistory);
+        $this->assertSame('GET', $this->getRequestAt(1)->getMethod());
+        $this->assertSame('/v1/hosts/' . $hostId1, $this->getRequestAt(1)->getUri()->getPath());
+        $this->assertSame('/v1/hosts/' . $hostId2, $this->getRequestAt(2)->getUri()->getPath());
+
+        $this->assertCount(2, $result['glue_records']);
+        $this->assertSame('ns1.example.com', $result['glue_records'][0]->hostname);
+        $this->assertSame(['192.0.2.53', '2001:db8::53'], $result['glue_records'][0]->ips);
+        $this->assertSame('ns2.example.com', $result['glue_records'][1]->hostname);
+        $this->assertSame(['192.0.2.54'], $result['glue_records'][1]->ips);
+    }
+
+    public function test_list_glue_records_with_no_hosts_makes_no_requests(): void
+    {
+        $api = $this->createApiWithMockedResponses([]);
+
+        $this->assertSame([], $api->listGlueRecords([]));
+        $this->assertCount(0, $this->requestHistory);
+    }
+
+    public function test_list_glue_records_throws_provision_error_when_a_lookup_fails(): void
+    {
+        $hostId1 = OpusDnsResponseFactory::typeId('host', '01h455vb4pex5vsknk084sn02q');
+        $hostId2 = OpusDnsResponseFactory::typeId('host', '01h455vb4pex5vsknk084sn02r');
+
+        $api = $this->createApiWithMockedResponses([
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::hostResponse(['host_id' => $hostId1])),
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::hostNotFoundResponse($hostId2), 404),
+        ]);
+
+        $this->expectException(\Upmind\ProvisionBase\Exception\ProvisionFunctionError::class);
+        $this->expectExceptionMessage('Provider API Error [404]');
+
+        $api->listGlueRecords([['host_id' => $hostId1], ['host_id' => $hostId2]]);
     }
 
     // =========================================================================

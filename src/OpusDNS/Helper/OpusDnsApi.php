@@ -6,13 +6,15 @@ namespace Upmind\ProvisionProviders\DomainNames\OpusDNS\Helper;
 
 use Carbon\Carbon;
 use GuzzleHttp\Client;
-use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\RequestException;
-use GuzzleHttp\Exception\ServerException;
+use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Promise\PromiseInterface;
+use GuzzleHttp\Promise\Utils as PromiseUtils;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
+use Psr\Http\Message\ResponseInterface;
 use Psr\Log\LoggerInterface;
 use Throwable;
 use Upmind\ProvisionBase\Exception\ProvisionFunctionError;
@@ -67,6 +69,22 @@ class OpusDnsApi
      */
     public function makeRequest(string $method, string $path, array $options = []): array
     {
+        return $this->makeRequestAsync($method, $path, $options)->wait();
+    }
+
+    /**
+     * Make an authenticated API request asynchronously.
+     *
+     * The returned promise resolves to the decoded JSON response, or rejects with a ProvisionFunctionError.
+     *
+     * @param string $method HTTP method (GET, POST, PATCH, PUT, DELETE)
+     * @param string $path API path (without /v1 prefix)
+     * @param array $options Guzzle request options
+     *
+     * @return PromiseInterface Resolves to the decoded JSON response (array)
+     */
+    public function makeRequestAsync(string $method, string $path, array $options = []): PromiseInterface
+    {
         $fullPath = '/v1/' . ltrim($path, '/');
 
         $headers = [
@@ -79,31 +97,56 @@ class OpusDnsApi
         ]);
 
         try {
-            $response = $this->httpClient->request($method, $fullPath, $requestOptions);
-            $body = (string) $response->getBody();
-            $responseData = json_decode($body, true);
-
-            if ($responseData === null && $body !== '' && $body !== 'null') {
-                throw ProvisionFunctionError::create('Failed to decode API response')
-                    ->withData(['raw_body' => Str::limit($body, 500)]);
-            }
-
-            return $responseData ?: [];
-        } catch (ClientException $e) {
-            throw $this->handleApiException($e);
-        } catch (ServerException $e) {
-            throw $this->handleApiException($e);
-        } catch (ConnectException $e) {
-            throw ProvisionFunctionError::create('OpusDNS API connection failed: ' . $e->getMessage(), $e)
-                ->withData(['exception' => get_class($e)]);
-        } catch (RequestException $e) {
-            throw $this->handleApiException($e);
-        } catch (ProvisionFunctionError $e) {
-            throw $e;
+            $promise = $this->httpClient->requestAsync($method, $fullPath, $requestOptions);
         } catch (Throwable $e) {
-            throw ProvisionFunctionError::create('OpusDNS API error: ' . $e->getMessage(), $e)
-                ->withData(['exception' => get_class($e)]);
+            $promise = Create::rejectionFor($e);
         }
+
+        return $promise
+            ->then(function (ResponseInterface $response): array {
+                $body = (string) $response->getBody();
+                $responseData = json_decode($body, true);
+
+                if ($responseData === null && $body !== '' && $body !== 'null') {
+                    throw ProvisionFunctionError::create('Failed to decode API response')
+                        ->withData(['raw_body' => Str::limit($body, 500)]);
+                }
+
+                return $responseData ?: [];
+            })
+            ->otherwise(function ($reason): void {
+                throw $this->normalizeRequestException($reason);
+            });
+    }
+
+    /**
+     * Convert any request failure into a ProvisionFunctionError.
+     *
+     * @param mixed $reason Promise rejection reason
+     */
+    protected function normalizeRequestException($reason): ProvisionFunctionError
+    {
+        if ($reason instanceof ProvisionFunctionError) {
+            return $reason;
+        }
+
+        if ($reason instanceof ConnectException) {
+            return ProvisionFunctionError::create('OpusDNS API connection failed: ' . $reason->getMessage(), $reason)
+                ->withData(['exception' => get_class($reason)]);
+        }
+
+        // Covers ClientException, ServerException and any other RequestException
+        if ($reason instanceof RequestException) {
+            return $this->handleApiException($reason);
+        }
+
+        if ($reason instanceof Throwable) {
+            return ProvisionFunctionError::create('OpusDNS API error: ' . $reason->getMessage(), $reason)
+                ->withData(['exception' => get_class($reason)]);
+        }
+
+        return ProvisionFunctionError::create('OpusDNS API error: request rejected')
+            ->withData(['reason' => is_scalar($reason) ? $reason : gettype($reason)]);
     }
 
     /**
@@ -290,7 +333,7 @@ class OpusDnsApi
     {
         $domain = $this->getRawDomainData($domainName);
 
-        $glueRecords = $minimal ? [] : $this->listGlueRecords($domainName);
+        $glueRecords = $minimal ? [] : $this->listGlueRecords($domain['hosts'] ?? []);
 
         // Parse contacts from array format (API returns [{contact_id, contact_type}, ...])
         $contacts = $minimal ? [] : $this->parseContactsFromDomain($domain);
@@ -925,27 +968,36 @@ class OpusDnsApi
     /**
      * List glue records for a domain.
      *
-     * @return GlueRecord[]
+     * OpusDNS has no list endpoint for host objects; the domain response only carries the IDs of its
+     * subordinate hosts (`hosts[].host_id`), so each host is fetched individually, in parallel.
+     *
+     * @link https://developers.opusdns.com/api-reference/tag/host/get/v1/hosts/host_reference
+     *
+     * @param array $domainHosts The `hosts` array of the raw domain data returned by getRawDomainData()
+     *
+     * @return GlueRecord[] In the same order as the domain's hosts
+     *
+     * @throws ProvisionFunctionError If any host lookup fails
      */
-    public function listGlueRecords(string $domainName): array
+    public function listGlueRecords(array $domainHosts): array
     {
-        $glueRecords = [];
+        $hostIds = array_values(array_unique(array_filter(array_map(
+            static fn ($host) => is_array($host) ? ($host['host_id'] ?? null) : $host,
+            $domainHosts
+        ))));
 
-        try {
-            $response = $this->makeRequest('GET', 'domains/' . urlencode($domainName) . '/glue-records');
-            $records = $response['data'] ?? $response['glue_records'] ?? [];
+        $promises = array_map(
+            fn (string $hostId): PromiseInterface => $this->makeRequestAsync('GET', 'hosts/' . urlencode($hostId)),
+            $hostIds
+        );
 
-            foreach ($records as $record) {
-                $glueRecords[] = GlueRecord::create([
-                    'hostname' => $record['hostname'] ?? $record['host'] ?? '',
-                    'ips' => $record['ips'] ?? $record['ip_addresses'] ?? [],
-                ]);
-            }
-        } catch (Throwable $e) {
-            // Domain may not support glue records - ignore
-        }
-
-        return $glueRecords;
+        return array_map(
+            static fn (array $host): GlueRecord => GlueRecord::create([
+                'hostname' => $host['hostname'] ?? '',
+                'ips' => $host['ip_addresses'] ?? [],
+            ]),
+            PromiseUtils::all($promises)->wait()
+        );
     }
 
     /**

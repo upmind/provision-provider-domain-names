@@ -83,6 +83,11 @@ class Provider extends DomainNames implements ProviderInterface
     private const MAX_CUSTOM_NAMESERVERS = 4;
 
     /**
+     * Max domains per checkRegisterAvailability / checkTransferAvailability request
+     */
+    private const DAC_MAX_DOMAINS_PER_REQUEST = 200;
+
+    /**
      * NameSilo contact types
      */
     private const CONTACT_TYPE_REGISTRANT = 'registrant';
@@ -118,31 +123,54 @@ class Provider extends DomainNames implements ProviderInterface
             return Utils::getDomain($sld, $tld);
         }, $params->tlds)));
 
-        $domainsQuery = ['domains' => implode(',', $domains)];
+        $registerPromises = [];
+        $transferPromises = [];
 
-        [$registerCheck, $transferCheck] = PromiseUtils::all([
-            $this->_callApiPromise($domainsQuery, 'checkRegisterAvailability'),
-            $this->_callApiPromise($domainsQuery, 'checkTransferAvailability'),
+        foreach (array_chunk($domains, self::DAC_MAX_DOMAINS_PER_REQUEST) as $domainsChunk) {
+            $domainsQuery = ['domains' => implode(',', $domainsChunk)];
+
+            $registerPromises[] = $this->_callApiPromise($domainsQuery, 'checkRegisterAvailability');
+            // a failed transfer check shouldn't discard register check results; fall back to inferring transferability
+            $transferPromises[] = $this->_callApiPromise($domainsQuery, 'checkTransferAvailability')
+                ->otherwise(function () {
+                    return null;
+                });
+        }
+
+        [$registerChecks, $transferChecks] = PromiseUtils::all([
+            PromiseUtils::all($registerPromises),
+            PromiseUtils::all($transferPromises),
         ])->wait();
 
-        $available = $this->getDacReplyDomains($registerCheck, 'available');
-        $unavailable = $this->getDacReplyDomains($registerCheck, 'unavailable');
-        $invalid = $this->getDacReplyDomains($registerCheck, 'invalid');
-        $transferable = $this->getDacReplyDomains($transferCheck, 'available');
-        $nonTransferable = $this->getDacReplyDomains($transferCheck, 'unavailable');
+        $transferCheckFailed = in_array(null, $transferChecks, true);
+        $transferChecks = array_filter($transferChecks);
+
+        $available = $this->getDacReplyDomains($registerChecks, 'available');
+        $unavailable = $this->getDacReplyDomains($registerChecks, 'unavailable');
+        $invalid = $this->getDacReplyDomains($registerChecks, 'invalid');
+        $transferable = $this->getDacReplyDomains($transferChecks, 'available');
+        $nonTransferable = $this->getDacReplyDomains($transferChecks, 'unavailable');
 
         $dacDomains = array_map(function (string $domain) use (
             $available,
             $unavailable,
             $invalid,
             $transferable,
-            $nonTransferable
+            $nonTransferable,
+            $transferCheckFailed
         ): DacDomain {
             $canRegister = isset($available[$domain]);
-            // a domain may be listed as both available and unavailable for transfer, e.g. unsupported TLDs
-            $canTransfer = !$canRegister && isset($transferable[$domain]) && !isset($nonTransferable[$domain]);
-            $isPremium = ($canRegister && (bool) ((int) ($available[$domain]['premium'] ?? 0)) === true)
-                || ($canTransfer && (bool) ((int) ($transferable[$domain]['premium'] ?? 0)) === true);
+
+            if ($transferCheckFailed && !isset($transferable[$domain]) && !isset($nonTransferable[$domain])) {
+                // transfer check result unknown; assume a registered domain can be transferred
+                $canTransfer = !$canRegister && isset($unavailable[$domain]) && !isset($invalid[$domain]);
+            } else {
+                // a domain may be listed as both available and unavailable for transfer, e.g. unsupported TLDs
+                $canTransfer = !$canRegister && isset($transferable[$domain]) && !isset($nonTransferable[$domain]);
+            }
+
+            $isPremium = ($canRegister && !empty($available[$domain]['premium']))
+                || ($canTransfer && !empty($transferable[$domain]['premium']));
 
             $description = $this->getDacDescription(
                 $canRegister,
@@ -168,7 +196,7 @@ class Provider extends DomainNames implements ProviderInterface
     }
 
     /**
-     * Describe a domain's availability, in order of precedence: registration, invalid, transfer, unavailable.
+     * Describe a domain's availability, in order of precedence: registration, invalid, transfer, unavailable, transfer unavailable reason.
      *
      * @param string|null $transferUnavailableReason Reason given by NameSilo when the domain cannot be transferred
      */
@@ -194,12 +222,13 @@ class Provider extends DomainNames implements ProviderInterface
                 : 'Domain is registered and available to transfer';
         }
 
-        if ($transferUnavailableReason !== null) {
-            return $transferUnavailableReason;
+        if ($isUnavailable) {
+            return 'Domain is not available to register or transfer'
+                . ($transferUnavailableReason !== null ? ': ' . $transferUnavailableReason : '');
         }
 
-        if ($isUnavailable) {
-            return 'Domain is not available to register or transfer';
+        if ($transferUnavailableReason !== null) {
+            return $transferUnavailableReason;
         }
 
         return 'Domain availability could not be determined';
@@ -209,27 +238,29 @@ class Provider extends DomainNames implements ProviderInterface
      * Get the domains listed under the given availability group of a check availability reply,
      * keyed by lowercase domain name, with their XML attributes as values.
      *
-     * @param SimpleXMLElement $response Parsed checkRegisterAvailability / checkTransferAvailability response
+     * @param SimpleXMLElement[] $responses Parsed checkRegisterAvailability / checkTransferAvailability responses
      * @param string $group One of: available, unavailable, invalid
      *
      * @return array<string, array<string, string>>
      */
-    protected function getDacReplyDomains(SimpleXMLElement $response, string $group): array
+    protected function getDacReplyDomains(array $responses, string $group): array
     {
         $domains = [];
 
-        if (!isset($response->reply->{$group}->domain)) {
-            return $domains;
-        }
-
-        foreach ($response->reply->{$group}->domain as $domain) {
-            $attributes = [];
-
-            foreach ($domain->attributes() as $name => $value) {
-                $attributes[$name] = (string) $value;
+        foreach ($responses as $response) {
+            if (!isset($response->reply->{$group}->domain)) {
+                continue;
             }
 
-            $domains[strtolower(trim((string) $domain))] = $attributes;
+            foreach ($response->reply->{$group}->domain as $domain) {
+                $attributes = [];
+
+                foreach ($domain->attributes() as $name => $value) {
+                    $attributes[$name] = (string) $value;
+                }
+
+                $domains[strtolower(trim((string) $domain))] = $attributes;
+            }
         }
 
         return $domains;

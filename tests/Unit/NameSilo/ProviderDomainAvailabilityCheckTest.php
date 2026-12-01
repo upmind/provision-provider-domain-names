@@ -195,6 +195,96 @@ class ProviderDomainAvailabilityCheckTest extends TestCase
         );
     }
 
+    public function test_domain_availability_check_includes_transfer_reason_when_unavailable_to_register(): void
+    {
+        $provider = $this->createProviderWithMockedResponses(
+            $this->replyXml('checkRegisterAvailability', '<unavailable><domain>reserved.com</domain></unavailable>'),
+            $this->replyXml(
+                'checkTransferAvailability',
+                '<unavailable><domain reason="This domain cannot be transferred since it is not currently registered.">'
+                . 'reserved.com</domain></unavailable>'
+            )
+        );
+
+        $result = $provider->domainAvailabilityCheck($this->dacParams('reserved', ['com']));
+
+        $this->assertDacDomain(
+            $result->domains[0],
+            'com',
+            false,
+            false,
+            false,
+            'Domain is not available to register or transfer: '
+            . 'This domain cannot be transferred since it is not currently registered.'
+        );
+    }
+
+    public function test_domain_availability_check_falls_back_when_transfer_check_fails(): void
+    {
+        $provider = $this->createProviderWithMockedResponses(
+            $this->replyXml(
+                'checkRegisterAvailability',
+                '<available><domain price="9.99" premium="0" duration="1">example.org</domain></available>'
+                . '<unavailable><domain>example.com</domain></unavailable>'
+                . '<invalid><domain>example.zzz</domain></invalid>'
+            ),
+            '<namesilo><request><operation>checkTransferAvailability</operation><ip>55.555.55.55</ip></request>'
+            . '<reply><code>400</code><detail>Transfer check failed</detail></reply></namesilo>'
+        );
+
+        $result = $provider->domainAvailabilityCheck($this->dacParams('example', ['org', 'com', 'zzz']));
+
+        $domains = $this->keyByDomain($result->domains);
+
+        $this->assertDacDomain($domains['example.org'], 'org', true, false, false, 'Domain is available to register');
+        $this->assertDacDomain(
+            $domains['example.com'],
+            'com',
+            false,
+            true,
+            false,
+            'Domain is registered and available to transfer'
+        );
+        $this->assertDacDomain(
+            $domains['example.zzz'],
+            'zzz',
+            false,
+            false,
+            false,
+            'Domain name or TLD is invalid or not supported'
+        );
+    }
+
+    public function test_domain_availability_check_chunks_requests_by_max_domains(): void
+    {
+        $provider = $this->createProviderWithMockedResponses(
+            $this->replyXml('checkRegisterAvailability', ''),
+            $this->replyXml('checkTransferAvailability', '')
+        );
+
+        $tlds = array_map(function (int $i): string {
+            return 'tld' . $i;
+        }, range(1, 201));
+
+        $result = $provider->domainAvailabilityCheck($this->dacParams('example', $tlds));
+
+        $this->assertCount(201, $result->domains);
+        $this->assertCount(4, $this->requestHistory);
+
+        $domainCounts = [];
+
+        foreach ($this->requestHistory as $transaction) {
+            /** @var RequestInterface $request */
+            $request = $transaction['request'];
+            parse_str($request->getUri()->getQuery(), $query);
+
+            $domainCounts[$request->getUri()->getPath()][] = count(explode(',', $query['domains']));
+        }
+
+        $this->assertSame([200, 1], $domainCounts['/api/checkRegisterAvailability']);
+        $this->assertSame([200, 1], $domainCounts['/api/checkTransferAvailability']);
+    }
+
     public function test_domain_availability_check_throws_on_api_error(): void
     {
         $provider = $this->createProviderWithMockedResponses(
@@ -230,7 +320,7 @@ class ProviderDomainAvailabilityCheckTest extends TestCase
             $this->fail(sprintf('Unexpected request path %s', $path));
         };
 
-        $handlerStack = HandlerStack::create(new MockHandler([$respond, $respond]));
+        $handlerStack = HandlerStack::create(new MockHandler(array_fill(0, 10, $respond)));
         $handlerStack->push(Middleware::history($this->requestHistory));
 
         $client = new Client([

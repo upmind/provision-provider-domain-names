@@ -23,6 +23,7 @@ use Upmind\ProvisionBase\Provider\DataSet\AboutData;
 use Upmind\ProvisionBase\Provider\DataSet\ResultData;
 use Upmind\ProvisionProviders\DomainNames\Category as DomainNames;
 use Upmind\ProvisionProviders\DomainNames\Data\ContactResult;
+use Upmind\ProvisionProviders\DomainNames\Data\DacDomain;
 use Upmind\ProvisionProviders\DomainNames\Data\DacParams;
 use Upmind\ProvisionProviders\DomainNames\Data\DacResult;
 use Upmind\ProvisionProviders\DomainNames\Data\DomainInfoParams;
@@ -82,6 +83,11 @@ class Provider extends DomainNames implements ProviderInterface
     private const MAX_CUSTOM_NAMESERVERS = 4;
 
     /**
+     * Max domains per checkRegisterAvailability / checkTransferAvailability request
+     */
+    private const DAC_MAX_DOMAINS_PER_REQUEST = 20;
+
+    /**
      * NameSilo contact types
      */
     private const CONTACT_TYPE_REGISTRANT = 'registrant';
@@ -103,11 +109,161 @@ class Provider extends DomainNames implements ProviderInterface
     }
 
     /**
+     * @link https://www.namesilo.com/api-reference#domains/check-register-availability
+     * @link https://www.namesilo.com/api-reference#domains/check-transfer-availability
+     *
+     * @throws \Throwable
      * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
      */
     public function domainAvailabilityCheck(DacParams $params): DacResult
     {
-        $this->errorResult('Operation not supported');
+        $sld = Utils::normalizeSld($params->sld);
+
+        $domains = array_values(array_unique(array_map(function (string $tld) use ($sld): string {
+            return Utils::getDomain($sld, $tld);
+        }, $params->tlds)));
+
+        $registerPromises = [];
+        $transferPromises = [];
+
+        foreach (array_chunk($domains, self::DAC_MAX_DOMAINS_PER_REQUEST) as $domainsChunk) {
+            $domainsQuery = ['domains' => implode(',', $domainsChunk)];
+
+            $registerPromises[] = $this->_callApiPromise($domainsQuery, 'checkRegisterAvailability');
+            // a failed transfer check shouldn't discard register check results; fall back to inferring transferability
+            $transferPromises[] = $this->_callApiPromise($domainsQuery, 'checkTransferAvailability')
+                ->otherwise(function () {
+                    return null;
+                });
+        }
+
+        [$registerChecks, $transferChecks] = PromiseUtils::all([
+            PromiseUtils::all($registerPromises),
+            PromiseUtils::all($transferPromises),
+        ])->wait();
+
+        $transferCheckFailed = in_array(null, $transferChecks, true);
+        $transferChecks = array_filter($transferChecks);
+
+        $available = $this->getDacReplyDomains($registerChecks, 'available');
+        $unavailable = $this->getDacReplyDomains($registerChecks, 'unavailable');
+        $invalid = $this->getDacReplyDomains($registerChecks, 'invalid');
+        $transferable = $this->getDacReplyDomains($transferChecks, 'available');
+        $nonTransferable = $this->getDacReplyDomains($transferChecks, 'unavailable');
+
+        $dacDomains = array_map(function (string $domain) use (
+            $available,
+            $unavailable,
+            $invalid,
+            $transferable,
+            $nonTransferable,
+            $transferCheckFailed
+        ): DacDomain {
+            $canRegister = isset($available[$domain]);
+
+            if ($transferCheckFailed && !isset($transferable[$domain]) && !isset($nonTransferable[$domain])) {
+                // transfer check result unknown; assume a registered domain can be transferred
+                $canTransfer = !$canRegister && isset($unavailable[$domain]) && !isset($invalid[$domain]);
+            } else {
+                // a domain may be listed as both available and unavailable for transfer, e.g. unsupported TLDs
+                $canTransfer = !$canRegister && isset($transferable[$domain]) && !isset($nonTransferable[$domain]);
+            }
+
+            $isPremium = ($canRegister && !empty($available[$domain]['premium']))
+                || ($canTransfer && !empty($transferable[$domain]['premium']));
+
+            $description = $this->getDacDescription(
+                $canRegister,
+                $canTransfer,
+                $isPremium,
+                isset($invalid[$domain]),
+                isset($unavailable[$domain]),
+                $nonTransferable[$domain]['reason'] ?? null
+            );
+
+            return DacDomain::create()
+                ->setDomain($domain)
+                ->setTld(Utils::getTld($domain))
+                ->setCanRegister($canRegister)
+                ->setCanTransfer($canTransfer)
+                ->setIsPremium($isPremium)
+                ->setDescription($description);
+        }, $domains);
+
+        return DacResult::create([
+            'domains' => $dacDomains,
+        ]);
+    }
+
+    /**
+     * Describe a domain's availability, in order of precedence: registration, invalid, transfer, unavailable, transfer unavailable reason.
+     *
+     * @param string|null $transferUnavailableReason Reason given by NameSilo when the domain cannot be transferred
+     */
+    private function getDacDescription(
+        bool $canRegister,
+        bool $canTransfer,
+        bool $isPremium,
+        bool $isInvalid,
+        bool $isUnavailable,
+        ?string $transferUnavailableReason
+    ): string {
+        if ($canRegister) {
+            return $isPremium ? 'Premium domain is available to register' : 'Domain is available to register';
+        }
+
+        if ($isInvalid) {
+            return 'Domain name or TLD is invalid or not supported';
+        }
+
+        if ($canTransfer) {
+            return $isPremium
+                ? 'Premium domain is registered and available to transfer'
+                : 'Domain is registered and available to transfer';
+        }
+
+        if ($isUnavailable) {
+            return 'Domain is not available to register or transfer'
+                . ($transferUnavailableReason !== null ? ': ' . $transferUnavailableReason : '');
+        }
+
+        if ($transferUnavailableReason !== null) {
+            return $transferUnavailableReason;
+        }
+
+        return 'Domain availability could not be determined';
+    }
+
+    /**
+     * Get the domains listed under the given availability group of a check availability reply,
+     * keyed by lowercase domain name, with their XML attributes as values.
+     *
+     * @param SimpleXMLElement[] $responses Parsed checkRegisterAvailability / checkTransferAvailability responses
+     * @param string $group One of: available, unavailable, invalid
+     *
+     * @return array<string, array<string, string>>
+     */
+    protected function getDacReplyDomains(array $responses, string $group): array
+    {
+        $domains = [];
+
+        foreach ($responses as $response) {
+            if (!isset($response->reply->{$group}->domain)) {
+                continue;
+            }
+
+            foreach ($response->reply->{$group}->domain as $domain) {
+                $attributes = [];
+
+                foreach ($domain->attributes() as $name => $value) {
+                    $attributes[$name] = (string) $value;
+                }
+
+                $domains[strtolower(trim((string) $domain))] = $attributes;
+            }
+        }
+
+        return $domains;
     }
 
     /**

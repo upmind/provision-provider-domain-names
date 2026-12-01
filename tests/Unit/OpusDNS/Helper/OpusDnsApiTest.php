@@ -329,6 +329,77 @@ class OpusDnsApiTest extends TestCase
         $this->assertSame(['192.0.2.54'], $result['glue_records'][1]->ips);
     }
 
+    public function test_set_glue_record_creates_host(): void
+    {
+        $api = $this->createApiWithMockedResponses([
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::hostResponse(), 201),
+        ]);
+
+        $api->setGlueRecord('ns1.example.com', ['192.0.2.53', '2001:db8::53']);
+
+        $this->assertCount(1, $this->requestHistory);
+        $this->assertSame('POST', $this->getRequestAt(0)->getMethod());
+        $this->assertSame('/v1/hosts', $this->getRequestAt(0)->getUri()->getPath());
+        $this->assertSame([
+            'hostname' => 'ns1.example.com',
+            'ip_addresses' => ['192.0.2.53', '2001:db8::53'],
+        ], $this->getRequestBodyAt(0));
+    }
+
+    public function test_set_glue_record_updates_ips_when_host_already_exists(): void
+    {
+        $api = $this->createApiWithMockedResponses([
+            OpusDnsResponseFactory::jsonResponse(
+                OpusDnsResponseFactory::problemResponse(
+                    409,
+                    'host-already-exists',
+                    'Host already exists',
+                    'ERROR_HOST_ALREADY_EXISTS'
+                ),
+                409
+            ),
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::hostResponse([
+                'ip_addresses' => ['192.0.2.54'],
+            ])),
+        ]);
+
+        $api->setGlueRecord('ns1.example.com', ['192.0.2.54']);
+
+        $this->assertCount(2, $this->requestHistory);
+        $this->assertSame('POST', $this->getRequestAt(0)->getMethod());
+        $this->assertSame('PUT', $this->getRequestAt(1)->getMethod());
+        $this->assertSame('/v1/hosts/ns1.example.com', $this->getRequestAt(1)->getUri()->getPath());
+        $this->assertSame(['ip_addresses' => ['192.0.2.54']], $this->getRequestBodyAt(1));
+    }
+
+    public function test_set_glue_record_rethrows_other_errors_without_updating(): void
+    {
+        $api = $this->createApiWithMockedResponses([
+            OpusDnsResponseFactory::jsonResponse(
+                OpusDnsResponseFactory::problemResponse(
+                    404,
+                    'parent-domain-not-found',
+                    'Parent domain not found for host ns1.example.com',
+                    'ERROR_PARENT_DOMAIN_NOT_FOUND'
+                ),
+                404
+            ),
+        ]);
+
+        try {
+            $api->setGlueRecord('ns1.example.com', ['192.0.2.53']);
+            $this->fail('Expected ProvisionFunctionError');
+        } catch (\Upmind\ProvisionBase\Exception\ProvisionFunctionError $e) {
+            $this->assertSame(
+                'Provider API Error [404]: Parent domain not found for host ns1.example.com',
+                $e->getMessage()
+            );
+        }
+
+        // No PUT fallback for errors other than "host already exists"
+        $this->assertCount(1, $this->requestHistory);
+    }
+
     public function test_remove_glue_record_deletes_host_by_hostname(): void
     {
         $api = $this->createApiWithMockedResponses([

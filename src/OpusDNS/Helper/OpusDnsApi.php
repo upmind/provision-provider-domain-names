@@ -996,16 +996,36 @@ class OpusDnsApi
     }
 
     /**
-     * Set (create/update) a glue record for a domain.
+     * Set (create or update) a glue record (host object).
+     *
+     * Creates the host; if it already exists, replaces its IP addresses instead.
+     *
+     * @link https://developers.opusdns.com/api-reference/tag/host/post/v1/hosts
+     * @link https://developers.opusdns.com/api-reference/tag/host/put/v1/hosts/host_reference
+     *
+     * @param string $hostname Fully qualified hostname of the glue record, e.g. ns1.example.com
+     * @param string[] $ips IPv4 and/or IPv6 addresses
      */
-    public function setGlueRecord(string $domainName, string $hostname, array $ips): array
+    public function setGlueRecord(string $hostname, array $ips): void
     {
-        return $this->makeRequest('PUT', 'domains/' . urlencode($domainName) . '/glue-records', [
-            'json' => [
-                'hostname' => $hostname,
-                'ips' => $ips,
-            ],
-        ]);
+        try {
+            $this->makeRequest('POST', 'hosts', [
+                'json' => [
+                    'hostname' => $hostname,
+                    'ip_addresses' => $ips,
+                ],
+            ]);
+        } catch (ProvisionFunctionError $e) {
+            if (($e->getData()['error']['response']['code'] ?? null) !== 'ERROR_HOST_ALREADY_EXISTS') {
+                throw $e;
+            }
+
+            $this->makeRequest('PUT', 'hosts/' . urlencode($hostname), [
+                'json' => [
+                    'ip_addresses' => $ips,
+                ],
+            ]);
+        }
     }
 
     /**

@@ -188,10 +188,11 @@ class OpusDnsApi
             case 'domain-not-found':
             case 'ERROR_DOMAIN_NOT_FOUND':
                 return 'Domain name does not exist in registrar account';
-
+            case 'host-in-use':
+            case 'ERROR_HOST_IN_USE':
+                return 'Glue record is in use as a nameserver by one or more domains; update their nameservers first';
             case 'request-validation-failed':
                 return $this->formatValidationError($responseBody);
-
             default:
                 if (!empty($responseBody['detail'])) {
                     return $this->parseErrorDetail($responseBody['detail']);
@@ -968,11 +969,6 @@ class OpusDnsApi
     /**
      * List glue records for a domain.
      *
-     * OpusDNS has no list endpoint for host objects; the domain response only carries the IDs of its
-     * subordinate hosts (`hosts[].host_id`), so each host is fetched individually, in parallel.
-     *
-     * @link https://developers.opusdns.com/api-reference/tag/host/get/v1/hosts/host_reference
-     *
      * @param array $domainHosts The `hosts` array of the raw domain data returned by getRawDomainData()
      *
      * @return GlueRecord[] In the same order as the domain's hosts
@@ -982,21 +978,20 @@ class OpusDnsApi
     public function listGlueRecords(array $domainHosts): array
     {
         $hostIds = array_values(array_unique(array_filter(array_map(
-            static fn ($host) => is_array($host) ? ($host['host_id'] ?? null) : $host,
+            static function ($host) {
+                return is_array($host) ? ($host['host_id'] ?? null) : $host;
+            },
             $domainHosts
         ))));
 
-        $promises = array_map(
-            fn (string $hostId): PromiseInterface => $this->makeRequestAsync('GET', 'hosts/' . urlencode($hostId)),
-            $hostIds
-        );
-
         return array_map(
-            static fn (array $host): GlueRecord => GlueRecord::create([
-                'hostname' => $host['hostname'] ?? '',
-                'ips' => $host['ip_addresses'] ?? [],
-            ]),
-            PromiseUtils::all($promises)->wait()
+            static function (array $host): GlueRecord {
+                return GlueRecord::create([
+                    'hostname' => $host['hostname'] ?? '',
+                    'ips' => $host['ip_addresses'] ?? [],
+                ]);
+            },
+            $this->getHostsByIds($hostIds)
         );
     }
 
@@ -1014,15 +1009,17 @@ class OpusDnsApi
     }
 
     /**
-     * Remove a glue record from a domain.
+     * Remove a glue record (host object).
+     *
+     * Fails with ERROR_HOST_IN_USE if the host is still used as a nameserver by any domain.
+     *
+     * @link https://developers.opusdns.com/api-reference/tag/host/delete/v1/hosts/host_reference
+     *
+     * @param string $hostname Fully qualified hostname of the glue record, e.g. ns1.example.com
      */
-    public function removeGlueRecord(string $domainName, string $hostname): array
+    public function removeGlueRecord(string $hostname): void
     {
-        return $this->makeRequest('DELETE', 'domains/' . urlencode($domainName) . '/glue-records', [
-            'json' => [
-                'hostname' => $hostname,
-            ],
-        ]);
+        $this->makeRequest('DELETE', 'hosts/' . urlencode($hostname));
     }
 
     // =========================================================================
@@ -1153,5 +1150,21 @@ class OpusDnsApi
     public function acknowledgeEvent(string $eventId): void
     {
         $this->makeRequest('POST', 'events/' . urlencode($eventId) . '/acknowledge');
+    }
+
+    /**
+     * OpusDNS has no list endpoint for host objects; the domain response only carries the IDs of its
+     * subordinate hosts (`hosts[].host_id`), so each host is fetched individually, in parallel.
+     *
+     * @link https://developers.opusdns.com/api-reference/tag/host/get/v1/hosts/host_reference
+     */
+    private function getHostsByIds(array $hostsIds): array
+    {
+        $promises = array_map(
+            fn (string $hostId): PromiseInterface => $this->makeRequestAsync('GET', 'hosts/' . urlencode($hostId)),
+            $hostsIds
+        );
+
+        return PromiseUtils::all($promises)->wait();
     }
 }

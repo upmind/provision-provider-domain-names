@@ -142,7 +142,7 @@ class OpusDnsApiTest extends TestCase
         $this->assertTrue($results[1]->can_transfer);
     }
 
-    public function test_check_domains_uses_comma_separated_format(): void
+    public function test_check_domains_uses_repeated_query_param_format(): void
     {
         $api = $this->createApiWithMockedResponses([
             OpusDnsResponseFactory::jsonResponse(
@@ -155,15 +155,46 @@ class OpusDnsApiTest extends TestCase
 
         $api->checkDomains(['example.com', 'example.net']);
 
-        // Verify the query string uses comma-separated format, not array indices
-        $request = $this->getRequestAt(0);
-        $query = $request->getUri()->getQuery();
+        $query = $this->getRequestAt(0)->getUri()->getQuery();
 
-        // Should contain comma-separated domains
-        $this->assertStringContainsString('domains=example.com%2Cexample.net', $query);
-        // Should NOT contain PHP-style array indices
-        $this->assertStringNotContainsString('domains%5B0%5D', $query); // domains[0]
-        $this->assertStringNotContainsString('domains%5B1%5D', $query); // domains[1]
+        $this->assertSame('domains=example.com&domains=example.net', $query);
+    }
+
+    public function test_check_domains_maps_premium_and_errors(): void
+    {
+        $api = $this->createApiWithMockedResponses([
+            OpusDnsResponseFactory::jsonResponse([
+                'results' => [
+                    [
+                        'domain' => 'premium.com',
+                        'available' => true,
+                        'reason' => null,
+                        'is_premium' => true,
+                    ],
+                    [
+                        'domain' => 'example.invalidtld',
+                        'available' => false,
+                        'reason' => null,
+                        'error' => [
+                            'type' => 'validation_error',
+                            'code' => 'ERROR_TLD_NOT_AVAILABLE',
+                            'message' => 'TLD is not available',
+                            'status' => 400,
+                            'title' => 'Domain Management Error',
+                        ],
+                    ],
+                ],
+            ]),
+        ]);
+
+        $results = $api->checkDomains(['premium.com', 'example.invalidtld']);
+
+        $this->assertCount(2, $results);
+        $this->assertTrue($results[0]->can_register);
+        $this->assertTrue($results[0]->is_premium);
+        $this->assertFalse($results[1]->can_register);
+        $this->assertFalse($results[1]->can_transfer);
+        $this->assertSame('TLD is not available', $results[1]->description);
     }
 
     // =========================================================================

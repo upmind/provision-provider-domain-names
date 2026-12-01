@@ -21,6 +21,7 @@ use Upmind\ProvisionBase\Exception\ProvisionFunctionError;
 use Upmind\ProvisionBase\Provider\DataSet\AboutData;
 use Upmind\ProvisionBase\Provider\DataSet\ResultData;
 use Upmind\ProvisionProviders\DomainNames\Data\ContactResult;
+use Upmind\ProvisionProviders\DomainNames\Data\DacDomain;
 use Upmind\ProvisionProviders\DomainNames\Data\DacParams;
 use Upmind\ProvisionProviders\DomainNames\Data\DacResult;
 use Upmind\ProvisionProviders\DomainNames\Data\DomainInfoParams;
@@ -88,11 +89,105 @@ class Provider extends DomainNames implements ProviderInterface
     }
 
     /**
+     * Check availability via domains/available.json, then flag premium names via domains/premium-check.json.
+     *
+     * available.json takes the SLD as `domain-name` plus repeated `tlds` params, and returns an object keyed by
+     * full domain name e.g. {"example.com": {"classkey": "domcno", "status": "available"}}. Known statuses are
+     * `available`, `regthroughus`, `regthroughothers` and `unknown`.
+     *
+     * @throws \Throwable
      * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
      */
     public function domainAvailabilityCheck(DacParams $params): DacResult
     {
-        $this->errorResult('Operation not supported');
+        $sld = Utils::normalizeSld($params->sld);
+        $tlds = array_values(array_unique(array_map(function (string $tld): string {
+            return Utils::normalizeTld($tld);
+        }, $params->tlds)));
+
+        $response = $this->_callApi(
+            [
+                'domain-name' => $sld,
+                'tlds' => $tlds,
+            ],
+            'domains/available.json',
+            'GET'
+        );
+
+        $results = array_change_key_case(is_array($response) ? $response : [], CASE_LOWER);
+
+        $dacDomains = [];
+        foreach ($tlds as $tld) {
+            $domain = Utils::getDomain($sld, $tld);
+            $result = $results[strtolower($domain)] ?? null;
+            $status = strtolower((string)(is_array($result) ? ($result['status'] ?? '') : $result));
+
+            $canRegister = false;
+            $canTransfer = false;
+            $isPremium = false;
+
+            switch ($status) {
+                case 'available':
+                    $canRegister = true;
+                    $description = 'Domain is available to register';
+
+                    try {
+                        $isPremium = $this->isPremiumDomain($domain);
+                    } catch (ProvisionFunctionError $e) {
+                        $description .= ' (premium check failed: ' . $e->getMessage() . ')';
+                    }
+
+                    if ($isPremium) {
+                        $description = 'Premium domain is available to register';
+                    }
+                    break;
+                case 'regthroughus':
+                    $canTransfer = true;
+                    $description = 'Domain is already registered through this reseller';
+                    break;
+                case 'regthroughothers':
+                    $canTransfer = true;
+                    $description = 'Domain is registered through another registrar';
+                    break;
+                case '':
+                    $description = 'No availability result returned for this domain';
+                    break;
+                default:
+                    $description = sprintf('Domain availability unknown (status: %s)', $status);
+                    break;
+            }
+
+            $dacDomains[] = DacDomain::create()
+                ->setDomain($domain)
+                ->setTld($tld)
+                ->setCanRegister($canRegister)
+                ->setCanTransfer($canTransfer)
+                ->setIsPremium($isPremium)
+                ->setDescription($description);
+        }
+
+        return DacResult::create([
+            'domains' => $dacDomains,
+        ]);
+    }
+
+    /**
+     * Determine whether the given domain is a premium name via domains/premium-check.json.
+     *
+     * Response e.g. {"premium": "true"} or {"premium": "false"}.
+     *
+     * @throws \Throwable
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    protected function isPremiumDomain(string $domain): bool
+    {
+        $response = $this->_callApi(['domain-name' => $domain], 'domains/premium-check.json', 'GET');
+
+        if (!is_array($response) || !array_key_exists('premium', $response)) {
+            return false;
+        }
+
+        return filter_var($response['premium'], FILTER_VALIDATE_BOOLEAN);
     }
 
     /**

@@ -4,8 +4,8 @@ All notable changes to the package will be documented in this file.
 
 ## Unreleased
 
-- Update OpenSRS provider to explicitly disable WHOIS privacy on domain register and transfer when
-  `whois_privacy` is false or unsupported by the TLD.
+- Fix OpusDNS `Domain Availability Check` 
+- Update OpenSRS provider to explicitly disable WHOIS privacy (`f_whois_privacy=0`) on domain register and transfer when `whois_privacy` is false or the TLD does not support it.
 
 ## [v2.34.1](https://github.com/upmind-automation/provision-provider-domain-names/releases/tag/v2.34.1) - 2026-11-05
 

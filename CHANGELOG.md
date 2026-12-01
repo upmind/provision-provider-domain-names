@@ -6,6 +6,7 @@ All notable changes to the package will be documented in this file.
 
 - Fix OpusDNS `Domain Availability Check` 
 - Add optional Realtime Register `brand` configuration, linking newly created contacts to an existing brand
+- Add NameSilo `domainAvailabilityCheck()`
 
 ## [v2.34.1](https://github.com/upmind-automation/provision-provider-domain-names/releases/tag/v2.34.1) - 2026-11-05
 

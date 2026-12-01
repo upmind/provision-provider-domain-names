@@ -24,7 +24,8 @@ use Upmind\ProvisionProviders\DomainNames\Tests\TestCase;
  * - true + TLD supports privacy => 1
  * - true + TLD does not support privacy => 0
  * - false => 0
- * - null (not provided) => empty, so the reseller account default applies
+ * - null (not provided) + TLD supports privacy => empty, so the reseller account default applies
+ * - null (not provided) + TLD does not support privacy => 0
  */
 class ProviderWhoisPrivacyTest extends TestCase
 {
@@ -47,7 +48,7 @@ class ProviderWhoisPrivacyTest extends TestCase
             'null on supported tld sends empty' => [self::SUPPORTED_TLD, null, ''],
             'true on unsupported tld sends 0' => [self::UNSUPPORTED_TLD, true, '0'],
             'false on unsupported tld sends 0' => [self::UNSUPPORTED_TLD, false, '0'],
-            'null on unsupported tld sends empty' => [self::UNSUPPORTED_TLD, null, ''],
+            'null on unsupported tld sends 0' => [self::UNSUPPORTED_TLD, null, '0'],
         ];
     }
 

@@ -1209,9 +1209,9 @@ class Provider extends DomainNames implements ProviderInterface
     /**
      * Determine the f_whois_privacy attribute value for register/transfer.
      *
-     * When not provided (null), an empty value is sent so the reseller account default applies.
-     * Otherwise, privacy is explicitly enabled (1) only if requested and supported by the TLD,
-     * and explicitly disabled (0) in all other cases.
+     * Privacy is always explicitly disabled (0) if the TLD doesn't support it. Otherwise, when not
+     * provided (null), an empty value is sent so the reseller account default applies, and when
+     * provided it is explicitly enabled (1) or disabled (0).
      *
      * @param bool|int|string|null $whoisPrivacy
      *
@@ -1219,10 +1219,14 @@ class Provider extends DomainNames implements ProviderInterface
      */
     private function getWhoisPrivacyRequestValue(string $tld, $whoisPrivacy): ?int
     {
+        if (!Utils::tldSupportsWhoisPrivacy($tld)) {
+            return 0;
+        }
+
         if ($whoisPrivacy === null) {
             return null;
         }
 
-        return $whoisPrivacy && Utils::tldSupportsWhoisPrivacy($tld) ? 1 : 0;
+        return $whoisPrivacy ? 1 : 0;
     }
 }

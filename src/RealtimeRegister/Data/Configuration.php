@@ -13,7 +13,7 @@ use Upmind\ProvisionBase\Provider\DataSet\Rules;
  * @property-read string $customer Customer
  * @property-read string $api_key API key
  * @property-read bool|null $sandbox Make API requests against the sandbox environment
- * @property-read string|null $brand Brand handle to link newly created contacts to
+ * @property-read string|null $brand Handle of an existing brand to link newly created contacts to (empty for the default brand)
  */
 class Configuration extends DataSet
 {
@@ -23,7 +23,7 @@ class Configuration extends DataSet
             'customer' => ['required', 'string'],
             'api_key' => ['required', 'string'],
             'sandbox' => ['nullable', 'boolean'],
-            'brand' => ['nullable', 'string'],
+            'brand' => ['nullable', 'string', 'min:3', 'max:40', 'regex:/^[a-zA-Z0-9\-_@.]+$/'],
         ]);
     }
 }

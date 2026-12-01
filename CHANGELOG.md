@@ -4,6 +4,7 @@ All notable changes to the package will be documented in this file.
 
 ## Unreleased
 
+- Add LogicBoxes `domainAvailabilityCheck()`
 - Add NameSilo `domainAvailabilityCheck()`
 - Fix OpusDNS `domainAvailabilityCheck()`
 - Add optional Realtime Register `brand` configuration, linking newly created contacts to an existing brand

@@ -329,6 +329,43 @@ class OpusDnsApiTest extends TestCase
         $this->assertSame(['192.0.2.54'], $result['glue_records'][1]->ips);
     }
 
+    public function test_remove_glue_record_deletes_host_by_hostname(): void
+    {
+        $api = $this->createApiWithMockedResponses([
+            new \GuzzleHttp\Psr7\Response(204),
+        ]);
+
+        $api->removeGlueRecord('ns1.example.com');
+
+        $this->assertCount(1, $this->requestHistory);
+        $this->assertSame('DELETE', $this->getRequestAt(0)->getMethod());
+        $this->assertSame('/v1/hosts/ns1.example.com', $this->getRequestAt(0)->getUri()->getPath());
+        $this->assertSame('', (string) $this->getRequestAt(0)->getBody());
+    }
+
+    public function test_remove_glue_record_host_in_use_throws_friendly_message(): void
+    {
+        $api = $this->createApiWithMockedResponses([
+            OpusDnsResponseFactory::jsonResponse(
+                OpusDnsResponseFactory::problemResponse(
+                    409,
+                    'host-in-use',
+                    'Host is linked to one or more domains',
+                    'ERROR_HOST_IN_USE'
+                ),
+                409
+            ),
+        ]);
+
+        $this->expectException(\Upmind\ProvisionBase\Exception\ProvisionFunctionError::class);
+        $this->expectExceptionMessage(
+            'Provider API Error [409]: Glue record is in use as a nameserver by one or more domains; '
+            . 'update their nameservers first'
+        );
+
+        $api->removeGlueRecord('ns1.example.com');
+    }
+
     public function test_list_glue_records_with_no_hosts_makes_no_requests(): void
     {
         $api = $this->createApiWithMockedResponses([]);

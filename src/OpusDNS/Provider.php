@@ -492,10 +492,31 @@ class Provider extends DomainNames implements ProviderInterface
 
     /**
      * @throws ProvisionFunctionError
+     * @throws Throwable
      */
     public function removeGlueRecord(RemoveGlueRecordParams $params): GlueRecordsResult
     {
-        $this->errorResult('Operation not supported', $params);
+        $domainName = Utils::getDomain($params->sld, $params->tld);
+
+        // Scope the hostname to this domain, so only its own subordinate hosts can be removed
+        $hostname = strtolower($params->hostname);
+
+        if (!Str::endsWith($hostname, '.' . $domainName)) {
+            $hostname .= '.' . $domainName;
+        }
+
+        try {
+            // Fails with ERROR_HOST_IN_USE if the host is still used as a nameserver by any domain
+            $this->api()->removeGlueRecord($hostname);
+
+            $domain = $this->api()->getRawDomainData($domainName);
+
+            return GlueRecordsResult::create([
+                'glue_records' => $this->api()->listGlueRecords($domain['hosts'] ?? []),
+            ])->setMessage(sprintf('Glue record %s removed', $hostname));
+        } catch (Throwable $e) {
+            $this->handleException($e);
+        }
     }
 
     /**

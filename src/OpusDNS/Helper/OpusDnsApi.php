@@ -204,29 +204,6 @@ class OpusDnsApi
         return $data;
     }
 
-    /**
-     * Build query parameters with proper array serialization.
-     *
-     * Guzzle serializes arrays as PHP-style indices (param[0]=a) which most REST APIs
-     * don't understand. This method converts array values to comma-separated strings
-     * which is the format expected by the OpusDNS API.
-     *
-     * @param array $params Query parameters (may include arrays)
-     * @return array Query parameters with arrays converted to comma-separated strings
-     */
-    protected function buildQueryParams(array $params): array
-    {
-        $result = [];
-        foreach ($params as $key => $value) {
-            if (is_array($value)) {
-                $result[$key] = implode(',', $value);
-            } else {
-                $result[$key] = $value;
-            }
-        }
-        return $result;
-    }
-
     // =========================================================================
     // Domain Availability
     // =========================================================================
@@ -234,35 +211,51 @@ class OpusDnsApi
     /**
      * Check domain availability for one or more domains.
      *
+     * @link https://developers.opusdns.com/api-reference#tag/domain/GET/v1/domains/check
+     *
      * @param string[] $domains
      *
      * @return DacDomain[]
      */
     public function checkDomains(array $domains): array
     {
+        // OpusDNS expects the `domains` query param repeated per domain (domains=a.com&domains=b.com).
+        // Guzzle/http_build_query would serialize an array as domains[0]=a.com&domains[1]=b.com, so build it manually.
+        $query = implode('&', array_map(static fn (string $domain): string => 'domains=' . rawurlencode($domain), $domains));
+
         $response = $this->makeRequest('GET', 'domains/check', [
-            'query' => $this->buildQueryParams(['domains' => $domains]),
+            'query' => $query,
         ]);
 
         $dacDomains = [];
 
-        // API returns { results: [...] } per DomainCheckResponse schema
-        $results = $response['results'] ?? $response['data'] ?? $response['domains'] ?? [];
-
-        foreach ($results as $result) {
-            $domain = $result['domain'] ?? $result['name'] ?? '';
+        foreach ($response['results'] ?? [] as $result) {
+            $domain = $result['domain'] ?? '';
             $available = !empty($result['available']);
+            $error = $result['error'] ?? null;
+
+            if (!empty($error)) {
+                $description = $error['detail'] ?? $error['message'] ?? $error['title'] ?? 'Domain could not be checked';
+                $canRegister = false;
+                $canTransfer = false;
+            } elseif ($available) {
+                $description = 'Domain is available to register';
+                $canRegister = true;
+                $canTransfer = false;
+            } else {
+                $description = 'Domain is not available to register'
+                    . (!empty($result['reason']) ? ' (' . $result['reason'] . ')' : '');
+                $canRegister = false;
+                $canTransfer = true;
+            }
 
             $dacDomains[] = DacDomain::create([
                 'domain' => $domain,
-                'description' => sprintf(
-                    'Domain is %s to register',
-                    $available ? 'available' : 'not available'
-                ),
+                'description' => $description,
                 'tld' => Utils::getTld($domain),
-                'can_register' => $available,
-                'can_transfer' => !$available,
-                'is_premium' => boolval($result['premium'] ?? false),
+                'can_register' => $canRegister,
+                'can_transfer' => $canTransfer,
+                'is_premium' => boolval($result['is_premium'] ?? false),
             ]);
         }
 

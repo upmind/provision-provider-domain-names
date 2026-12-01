@@ -484,10 +484,31 @@ class Provider extends DomainNames implements ProviderInterface
 
     /**
      * @throws ProvisionFunctionError
+     * @throws Throwable
      */
     public function setGlueRecord(SetGlueRecordParams $params): GlueRecordsResult
     {
-        $this->errorResult('Operation not supported', $params);
+        $domainName = Utils::getDomain($params->sld, $params->tld);
+        $hostname = $this->normalizeGlueRecordHostname($params->hostname, $domainName);
+
+        $ips = array_values(array_unique(array_filter([
+            $params->ip_1,
+            $params->ip_2,
+            $params->ip_3,
+            $params->ip_4,
+        ])));
+
+        try {
+            $this->api()->setGlueRecord($hostname, $ips);
+
+            $domain = $this->api()->getRawDomainData($domainName);
+
+            return GlueRecordsResult::create([
+                'glue_records' => $this->api()->listGlueRecords($domain['hosts'] ?? []),
+            ])->setMessage(sprintf('Glue record %s set', $hostname));
+        } catch (Throwable $e) {
+            $this->handleException($e);
+        }
     }
 
     /**
@@ -497,13 +518,7 @@ class Provider extends DomainNames implements ProviderInterface
     public function removeGlueRecord(RemoveGlueRecordParams $params): GlueRecordsResult
     {
         $domainName = Utils::getDomain($params->sld, $params->tld);
-
-        // Scope the hostname to this domain, so only its own subordinate hosts can be removed
-        $hostname = strtolower($params->hostname);
-
-        if (!Str::endsWith($hostname, '.' . $domainName)) {
-            $hostname .= '.' . $domainName;
-        }
+        $hostname = $this->normalizeGlueRecordHostname($params->hostname, $domainName);
 
         try {
             // Fails with ERROR_HOST_IN_USE if the host is still used as a nameserver by any domain
@@ -618,6 +633,21 @@ class Provider extends DomainNames implements ProviderInterface
                 throw $e;
             }
         }
+    }
+
+    /**
+     * Lowercase the glue record hostname and scope it to the domain (e.g. "ns1" => "ns1.example.com"),
+     * so only the domain's own subordinate hosts can be managed.
+     */
+    private function normalizeGlueRecordHostname(string $hostname, string $domainName): string
+    {
+        $hostname = strtolower($hostname);
+
+        if (!Str::endsWith($hostname, '.' . $domainName)) {
+            $hostname .= '.' . $domainName;
+        }
+
+        return $hostname;
     }
 
     /**

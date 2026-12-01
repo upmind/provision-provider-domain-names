@@ -85,7 +85,7 @@ class Provider extends DomainNames implements ProviderInterface
     /**
      * Max domains per checkRegisterAvailability / checkTransferAvailability request
      */
-    private const DAC_MAX_DOMAINS_PER_REQUEST = 200;
+    private const DAC_MAX_DOMAINS_PER_REQUEST = 20;
 
     /**
      * NameSilo contact types

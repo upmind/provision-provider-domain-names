@@ -264,11 +264,11 @@ class ProviderDomainAvailabilityCheckTest extends TestCase
 
         $tlds = array_map(function (int $i): string {
             return 'tld' . $i;
-        }, range(1, 201));
+        }, range(1, 21));
 
         $result = $provider->domainAvailabilityCheck($this->dacParams('example', $tlds));
 
-        $this->assertCount(201, $result->domains);
+        $this->assertCount(21, $result->domains);
         $this->assertCount(4, $this->requestHistory);
 
         $domainCounts = [];
@@ -281,8 +281,8 @@ class ProviderDomainAvailabilityCheckTest extends TestCase
             $domainCounts[$request->getUri()->getPath()][] = count(explode(',', $query['domains']));
         }
 
-        $this->assertSame([200, 1], $domainCounts['/api/checkRegisterAvailability']);
-        $this->assertSame([200, 1], $domainCounts['/api/checkTransferAvailability']);
+        $this->assertSame([20, 1], $domainCounts['/api/checkRegisterAvailability']);
+        $this->assertSame([20, 1], $domainCounts['/api/checkTransferAvailability']);
     }
 
     public function test_domain_availability_check_throws_on_api_error(): void

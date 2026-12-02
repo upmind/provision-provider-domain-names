@@ -1180,7 +1180,14 @@ class OpusDnsApi
      *
      * @link https://developers.opusdns.com/api-reference/tag/host/get/v1/hosts/host_reference
      *
+     * @param string[] $hostsIds Host IDs (e.g. `host_01h455vb4pex5vsknk084sn02q`)
      * @param bool $skipFailed When true, failed lookups are omitted instead of throwing
+     *
+     * @return array<int, array{host_id?: string, hostname?: string, ip_addresses?: string[]}> List of decoded
+     *  HostResponse bodies, in the same order as `$hostsIds`. When `$skipFailed` is true, failed lookups are
+     *  omitted and the list is re-indexed, so it may be shorter than `$hostsIds`.
+     *
+     * @throws ProvisionFunctionError If any lookup fails and `$skipFailed` is false
      */
     private function getHostsByIds(array $hostsIds, bool $skipFailed = false): array
     {

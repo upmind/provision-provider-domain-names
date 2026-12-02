@@ -133,6 +133,23 @@ class ProviderTest extends TestCase
         $this->assertSame('Glue record ns1.example.com removed', $result->getMessage());
     }
 
+    public function test_remove_glue_record_strips_trailing_dot_from_fqdn_hostname(): void
+    {
+        $domain = OpusDnsResponseFactory::domainResponse(['name' => 'example.com', 'hosts' => []]);
+
+        $provider = $this->createProviderWithMockedResponses([
+            new Response(204), // DELETE host
+            OpusDnsResponseFactory::jsonResponse($domain), // remaining glue records
+        ]);
+
+        $provider->removeGlueRecord($this->removeGlueRecordParams('NS1.Example.com.'));
+
+        $this->assertSame([
+            'DELETE /v1/hosts/ns1.example.com',
+            'GET /v1/domains/example.com',
+        ], $this->getRequestLines());
+    }
+
     public function test_remove_glue_record_fails_when_host_is_in_use(): void
     {
         $provider = $this->createProviderWithMockedResponses([

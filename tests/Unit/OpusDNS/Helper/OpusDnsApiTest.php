@@ -329,6 +329,37 @@ class OpusDnsApiTest extends TestCase
         $this->assertSame(['192.0.2.54'], $result['glue_records'][1]->ips);
     }
 
+    public function test_get_domain_info_skips_glue_records_whose_lookup_fails(): void
+    {
+        $hostId1 = OpusDnsResponseFactory::typeId('host', '01h455vb4pex5vsknk084sn02q');
+        $hostId2 = OpusDnsResponseFactory::typeId('host', '01h455vb4pex5vsknk084sn02r');
+
+        $domainResponse = OpusDnsResponseFactory::domainResponse([
+            'name' => 'example.com',
+            'contacts' => [],
+            'hosts' => [
+                ['host_id' => $hostId1],
+                ['host_id' => $hostId2],
+            ],
+        ]);
+
+        $api = $this->createApiWithMockedResponses([
+            OpusDnsResponseFactory::jsonResponse($domainResponse),
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::hostNotFoundResponse($hostId1), 404),
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::hostResponse([
+                'host_id' => $hostId2,
+                'hostname' => 'ns2.example.com',
+                'ip_addresses' => ['192.0.2.54'],
+            ])),
+        ]);
+
+        $result = $api->getDomainInfo('example.com');
+
+        $this->assertCount(3, $this->requestHistory);
+        $this->assertCount(1, $result['glue_records']);
+        $this->assertSame('ns2.example.com', $result['glue_records'][0]->hostname);
+    }
+
     public function test_set_glue_record_creates_host(): void
     {
         $api = $this->createApiWithMockedResponses([

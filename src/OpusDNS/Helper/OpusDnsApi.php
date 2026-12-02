@@ -334,7 +334,8 @@ class OpusDnsApi
     {
         $domain = $this->getRawDomainData($domainName);
 
-        $glueRecords = $minimal ? [] : $this->listGlueRecords($domain['hosts'] ?? []);
+        // Failed host lookups are skipped, consistent with contact lookups below
+        $glueRecords = $minimal ? [] : $this->listGlueRecords($domain['hosts'] ?? [], true);
 
         // Parse contacts from array format (API returns [{contact_id, contact_type}, ...])
         $contacts = $minimal ? [] : $this->parseContactsFromDomain($domain);
@@ -970,12 +971,13 @@ class OpusDnsApi
      * List glue records for a domain.
      *
      * @param array $domainHosts The `hosts` array of the raw domain data returned by getRawDomainData()
+     * @param bool $skipFailedLookups When true, hosts whose lookup fails are omitted instead of throwing
      *
      * @return GlueRecord[] In the same order as the domain's hosts
      *
-     * @throws ProvisionFunctionError If any host lookup fails
+     * @throws ProvisionFunctionError If any host lookup fails and $skipFailedLookups is false
      */
-    public function listGlueRecords(array $domainHosts): array
+    public function listGlueRecords(array $domainHosts, bool $skipFailedLookups = false): array
     {
         $hostIds = array_values(array_unique(array_filter(array_map(
             static function ($host) {
@@ -991,7 +993,7 @@ class OpusDnsApi
                     'ips' => $host['ip_addresses'] ?? [],
                 ]);
             },
-            $this->getHostsByIds($hostIds)
+            $this->getHostsByIds($hostIds, $skipFailedLookups)
         );
     }
 
@@ -1177,14 +1179,28 @@ class OpusDnsApi
      * subordinate hosts (`hosts[].host_id`), so each host is fetched individually, in parallel.
      *
      * @link https://developers.opusdns.com/api-reference/tag/host/get/v1/hosts/host_reference
+     *
+     * @param bool $skipFailed When true, failed lookups are omitted instead of throwing
      */
-    private function getHostsByIds(array $hostsIds): array
+    private function getHostsByIds(array $hostsIds, bool $skipFailed = false): array
     {
         $promises = array_map(
             fn (string $hostId): PromiseInterface => $this->makeRequestAsync('GET', 'hosts/' . urlencode($hostId)),
             $hostsIds
         );
 
-        return PromiseUtils::all($promises)->wait();
+        if (!$skipFailed) {
+            return PromiseUtils::all($promises)->wait();
+        }
+
+        $hosts = [];
+
+        foreach (PromiseUtils::settle($promises)->wait() as $result) {
+            if ($result['state'] === PromiseInterface::FULFILLED) {
+                $hosts[] = $result['value'];
+            }
+        }
+
+        return $hosts;
     }
 }

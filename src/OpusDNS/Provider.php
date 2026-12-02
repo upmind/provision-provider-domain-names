@@ -641,7 +641,8 @@ class Provider extends DomainNames implements ProviderInterface
      */
     private function normalizeGlueRecordHostname(string $hostname, string $domainName): string
     {
-        $hostname = strtolower($hostname);
+        // Strip surrounding dots so FQDN input like "ns1.example.com." isn't double-suffixed
+        $hostname = trim(strtolower($hostname), '.');
 
         if (!Str::endsWith($hostname, '.' . $domainName)) {
             $hostname .= '.' . $domainName;

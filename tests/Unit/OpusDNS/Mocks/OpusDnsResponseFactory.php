@@ -234,6 +234,35 @@ class OpusDnsResponseFactory
     }
 
     /**
+     * Host object response matching HostResponse schema.
+     */
+    public static function hostResponse(array $overrides = []): array
+    {
+        $defaults = [
+            'host_id' => self::typeId('host'),
+            'hostname' => 'ns1.example.com',
+            'ip_addresses' => ['192.0.2.53', '2001:db8::53'],
+            'created_on' => '2024-01-15T10:30:00Z',
+            'updated_on' => '2024-01-15T10:30:00Z',
+        ];
+
+        return array_merge($defaults, $overrides);
+    }
+
+    /**
+     * Host not found error.
+     */
+    public static function hostNotFoundResponse(string $hostReference): array
+    {
+        return self::problemResponse(
+            404,
+            'host-not-found',
+            "Host '{$hostReference}' not found",
+            'ERROR_HOST_NOT_FOUND'
+        );
+    }
+
+    /**
      * Domain period in DomainPeriod format.
      */
     public static function domainPeriod(int $value, string $unit = 'y'): array
@@ -264,6 +293,7 @@ class OpusDnsResponseFactory
         $titles = [
             'domain-not-found' => 'Domain Management Error',
             'contact-not-found' => 'Contact Management Error',
+            'host-not-found' => 'Host Management Error',
             'domain-exists' => 'Domain Management Error',
             'domain-tld-not-available' => 'Domain Management Error',
             'domain-transfer' => 'Domain Transfer Error',

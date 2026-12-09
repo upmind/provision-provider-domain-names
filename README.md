@@ -18,7 +18,7 @@ This provision category contains common functions used in domain name provisioni
 
 ## Requirements
 
-- PHP 8.3, 8.4 or 8.5
+- PHP 8.4 or 8.5
 - Laravel 13 (`illuminate/*` ^13.0)
 - Guzzle 8
 

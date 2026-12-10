@@ -10,6 +10,16 @@ use Upmind\ProvisionBase\Provider\DataSet\Rules;
 /**
  * Gandi configuration.
  *
+ * Billing rules for register/transfer (enforced by Gandi):
+ * - Without sharing_id the account's user organisation pays, and the domain owner must have the same
+ *   first and last name as the account holder.
+ * - With a sharing_id (non-reseller) that organisation pays, and the domain owner must have the same
+ *   organisation name as that organisation.
+ * - With reseller enabled, sharing_id must be the reseller organisation's ID; any customer can then be
+ *   the domain owner. This is the only mode that supports registering/transferring domains for customers.
+ *
+ * @link https://api.gandi.net/docs/domains/#post-v5-domain-domains
+ *
  * @property-read string $api_token API token
  * @property-read bool|null $sandbox Make API requests against the sandbox environment
  * @property-read string|null $sharing_id Organization/reseller billing ID

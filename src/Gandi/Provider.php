@@ -534,11 +534,7 @@ class Provider extends DomainNames implements ProviderInterface
             );
 
             return GlueRecordsResult::create([
-                'glue_records' => [
-                    GlueRecord::create()
-                        ->setHostname($params->hostname)
-                        ->setIps($ips),
-                ],
+                'glue_records' => $this->getGlueRecords($domain),
             ])->setMessage("Glue record {$params->hostname} for domain: {$domain}");
         } catch (Throwable $e) {
             $this->handleException($e);
@@ -563,11 +559,33 @@ class Provider extends DomainNames implements ProviderInterface
             );
 
             return GlueRecordsResult::create([
-                'glue_records' => [],
+                'glue_records' => $this->getGlueRecords($domain),
             ])->setMessage("Glue record {$params->hostname} for domain: {$domain} removed");
         } catch (Throwable $e) {
             $this->handleException($e);
         }
+    }
+
+    /**
+     * List the domain's glue records (hosts)
+     *
+     * @return GlueRecord[]
+     *
+     * @throws \Throwable
+     */
+    private function getGlueRecords(string $domain): array
+    {
+        $hosts = $this->api()->makeRequest(['per_page' => 100], "domain/domains/{$domain}/hosts") ?? [];
+
+        $glueRecords = [];
+        foreach ($hosts as $host) {
+            $domainName = $host['fqdn'] ?? $domain;
+            $glueRecords[] = GlueRecord::create()
+                ->setHostname($host['name'] === '@' ? $domainName : $host['name'] . '.' . $domainName)
+                ->setIps($host['ips'] ?? []);
+        }
+
+        return $glueRecords;
     }
 
     /**

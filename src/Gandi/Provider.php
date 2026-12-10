@@ -612,20 +612,21 @@ class Provider extends DomainNames implements ProviderInterface
         $dateExpires = isset($data['dates']['registry_ends_at'])
             ? Carbon::parse($data['dates']['registry_ends_at']) : null;
         // create and return result
-        return DomainResult::create(['auto_renew' => $auto_renew])
-            ->setId($data['id'] ?? $domainName)
-            ->setDomain($domainName)
-            ->setStatuses($statuses)
-            ->setLocked($locked)
-            ->setNs($ns)
-            ->setRegistrant($owner)
-            ->setAdmin($admin)
-            ->setTech($tech)
-            ->setBilling($bill)
-            ->setCreatedAt($dateCreated)
-            ->setUpdatedAt($dateUpdated)
-            ->setExpiresAt($dateExpires)
-            ->setMessage($msg);
+        return DomainResult::create([
+            'id' => $data['id'] ?? $domainName,
+            'domain' => $domainName,
+            'statuses' => $statuses,
+            'locked' => $locked,
+            'auto_renew' => $auto_renew,
+            'ns' => $ns,
+            'registrant' => $owner,
+            'admin' => $admin,
+            'tech' => $tech,
+            'billing' => $bill,
+            'created_at' => $dateCreated,
+            'updated_at' => $dateUpdated,
+            'expires_at' => $dateExpires,
+        ])->setMessage($msg);
     }
 
 

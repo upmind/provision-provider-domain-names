@@ -68,6 +68,7 @@ The following providers are currently implemented:
   - [Moniker](https://support.moniker.com/hc/en-gb/articles/24954146333981-Self-Development-Kit-for-PHP)
   - [BDReseller](https://bdia.btcl.com.bd)
   - [OpusDNS](https://developers.opusdns.com/#tag/domain)
+  - [Gandi](https://api.gandi.net/docs/domains/) (registering/transferring domains for customers requires a Gandi reseller organization)
 
 ## Functions
 

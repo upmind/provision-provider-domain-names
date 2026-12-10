@@ -170,8 +170,25 @@ class Provider extends DomainNames implements ProviderInterface
         try {
             return $this->_getDomain($domain, "Domain {$domain} is active");
         } catch (RequestException $e) {
-            // domain not in the account yet, fall through to initiate the transfer
+            // domain not in the account yet, check for an existing transfer before initiating a new one
         }
+
+        $transferStatus = $this->getTransferStatus($domain);
+
+        if ($transferStatus !== null && !empty($transferStatus['errortype'])) {
+            // the existing transfer errored, relaunch it rather than initiating a new one
+            $this->relaunchTransfer($domain, $transferStatus, $params->epp_code);
+        }
+
+        if ($transferStatus !== null && $this->transferStatusInProgress($transferStatus)) {
+            $this->errorResult(
+                'Domain transfer in progress since',
+                [],
+                ['transfer_status' => $transferStatus]
+            );
+        }
+
+        // no transfer in progress - proceed to initiate new transfer
 
         $eppCode = $params->epp_code;
         if (empty($eppCode)) {
@@ -207,7 +224,6 @@ class Provider extends DomainNames implements ProviderInterface
         }
         $this->errorResult(
             "Transfer initiated for {$domain}, completion is pending registry or owner confirmation",
-
             ['domain' => $domain]
         );
     }
@@ -629,6 +645,67 @@ class Provider extends DomainNames implements ProviderInterface
         ])->setMessage($msg);
     }
 
+
+    /**
+     * Get the status of a transfer-in for the given domain, or null if no transfer exists
+     *
+     * @throws \Throwable
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    private function getTransferStatus(string $domain): ?array
+    {
+        try {
+            return $this->api()->makeRequest([], "domain/transferin/{$domain}");
+        } catch (RequestException $e) {
+            if ($e->hasResponse() && $e->getResponse()->getStatusCode() === 404) {
+                return null;
+            }
+
+            $this->handleException($e);
+        }
+    }
+
+    /**
+     * Relaunch an errored transfer-in, always ends with an error result as the transfer is pending again
+     *
+     * @return no-return
+     *
+     * @throws \Throwable
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    private function relaunchTransfer(string $domain, array $transferStatus, ?string $eppCode): void
+    {
+        try {
+            if (!empty($eppCode)) {
+                // update the authinfo first, in case the error was caused by a missing or invalid EPP code
+                $this->api()->makeRequest(
+                    ['authinfo' => $eppCode],
+                    $this->_withSharingId("domain/transferin/{$domain}/authinfo"),
+                    'PUT'
+                );
+            }
+
+            $this->api()->makeRequest([], "domain/transferin/{$domain}", 'PUT');
+        } catch (RequestException $e) {
+            $this->handleException($e);
+        }
+
+        $this->errorResult(
+            sprintf('Transfer of %s relaunched after error', $domain,),
+            [],
+            ['transfer_status' => $transferStatus]
+        );
+    }
+
+    /**
+     * Whether a Gandi transfer-in status indicates a transfer that is still running
+     */
+    private function transferStatusInProgress(array $transferStatus): bool
+    {
+        // a started transfer has a created_at, and is only finished once its step is 'done'
+        return !empty($transferStatus['created_at'])
+            && ($transferStatus['step'] ?? null) !== 'done';
+    }
 
     protected function _withSharingId(string $path): string
     {

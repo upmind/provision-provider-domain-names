@@ -12,6 +12,7 @@ All notable changes to the package will be documented in this file.
 - Read Guzzle error responses from `ResponseException` only. Guzzle 8 removed `RequestException::getResponse()`.
 - Catch Guzzle `NetworkException` instead of `ConnectException` in OpusDNS and Netistrar, so read timeouts keep the same handling.
 - Send the InternetX `X-Domainrobot-Context` header as a string.
+- Send the OpenSRS `Content-Length` header as a string. Guzzle 8 rejects a non-string header value.
 - Use `PhoneNumber::toLibPhoneObject()` in LogicBoxes and OpenProvider. laravel-phone 6 removed `getPhoneNumberInstance()`.
 - Remove the `getGuzzleHandlerStack()` argument in Hexonet. Base v5 removed it.
 - Remove the `$autoValidation` argument from `DomainResult::__construct()`. Base v5 removed it from `DataSet`. Call `autoValidation(false)` on the instance.

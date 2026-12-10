@@ -207,7 +207,7 @@ class OpenSrsApi
                 'Content-Type' => 'text/xml',
                 'X-Username' => $this->configuration->username,
                 'X-Signature' => md5(md5($xml . $this->configuration->key) . $this->configuration->key),
-                'Content-Length' => strlen($xml)
+                'Content-Length' => (string) strlen($xml)
             ],
         ]))->then(function (Response $response) {
             $result = $response->getBody()->getContents();

@@ -65,7 +65,7 @@ class DomainNameApiRestApiTest extends TestCase
     {
         // Validation is disabled: the mapping method under test performs no validation
         // and this keeps the test free of the Laravel container.
-        return ContactParams::create(array_merge([
+        $params = ContactParams::create(array_merge([
             'name' => 'John Doe',
             'organisation' => null,
             'email' => 'test@example.com',
@@ -75,7 +75,10 @@ class DomainNameApiRestApiTest extends TestCase
             'state' => 'CA',
             'postcode' => '90001',
             'country_code' => 'US',
-        ], $overrides), false);
+        ], $overrides));
+        $params->autoValidation(false);
+
+        return $params;
     }
 
     /**

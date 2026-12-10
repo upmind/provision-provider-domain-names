@@ -42,9 +42,9 @@ class DomainResult extends ResultData
      */
     public const OPERATION_COMPLETE = 'complete';
 
-    public function __construct($values = [], bool $autoValidation = true)
+    public function __construct($values = [])
     {
-        parent::__construct($values, $autoValidation);
+        parent::__construct($values);
 
         if (!$this->has('dnssec')) {
             $this->setDnssec(null);

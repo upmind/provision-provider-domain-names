@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Upmind\ProvisionProviders\DomainNames\OpenSRS\Helper;
 
 use GuzzleHttp\Client;
-use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\Exception\ResponseException;
 use GuzzleHttp\Exception\TransferException;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Psr7\Response;
@@ -207,7 +207,7 @@ class OpenSrsApi
                 'Content-Type' => 'text/xml',
                 'X-Username' => $this->configuration->username,
                 'X-Signature' => md5(md5($xml . $this->configuration->key) . $this->configuration->key),
-                'Content-Length' => strlen($xml)
+                'Content-Length' => (string) strlen($xml)
             ],
         ]))->then(function (Response $response) {
             $result = $response->getBody()->getContents();
@@ -223,7 +223,8 @@ class OpenSrsApi
                 $errorMessage = 'Provider API Connection Error: ' . $t->getMessage();
                 $errorData = [];
 
-                if ($t instanceof RequestException && ($response = $t->getResponse())) {
+                if ($t instanceof ResponseException) {
+                    $response = $t->getResponse();
                     $errorMessage = 'Provider API Response Error: ' . $response->getReasonPhrase();
                     $errorData['http_code'] = $response->getStatusCode();
                     $errorData['response_body'] = $response->getBody()->__toString();

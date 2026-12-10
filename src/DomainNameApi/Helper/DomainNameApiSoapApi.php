@@ -71,7 +71,7 @@ class DomainNameApiSoapApi implements DomainNameApiInterface
     }
 
     /**
-     * @throws \Propaganistas\LaravelPhone\Exceptions\NumberParseException
+     * @throws \libphonenumber\NumberParseException
      * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
      */
     public function registerWithContactInfo(RegisterDomainParams $params): DomainResult
@@ -263,13 +263,13 @@ class DomainNameApiSoapApi implements DomainNameApiInterface
                 $request
                     ->setRegistrantContact($contactSoapParams)
                     ->setAdministrativeContact(isset($contactResults['admin'])
-                        ? $this->contactParamsToSoap(new ContactParams($contactResults['admin'], false))
+                        ? $this->contactParamsToSoap($this->contactResultToParams($contactResults['admin']))
                         : $contactSoapParams
                     )->setTechnicalContact(isset($contactResults['tech'])
-                        ? $this->contactParamsToSoap(new ContactParams($contactResults['tech'], false))
+                        ? $this->contactParamsToSoap($this->contactResultToParams($contactResults['tech']))
                         : $contactSoapParams
                     )->setBillingContact(isset($contactResults['billing'])
-                        ? $this->contactParamsToSoap(new ContactParams($contactResults['billing'], false))
+                        ? $this->contactParamsToSoap($this->contactResultToParams($contactResults['billing']))
                         : $contactSoapParams
                     );
                 break;
@@ -280,10 +280,10 @@ class DomainNameApiSoapApi implements DomainNameApiInterface
                     ->setRegistrantContact($registrantSoapParams)
                     ->setAdministrativeContact($this->contactParamsToSoap($params->contact))
                     ->setTechnicalContact(isset($contactResults['tech'])
-                        ? $this->contactParamsToSoap(new ContactParams($contactResults['tech'], false))
+                        ? $this->contactParamsToSoap($this->contactResultToParams($contactResults['tech']))
                         : $registrantSoapParams
                     )->setBillingContact(isset($contactResults['billing'])
-                        ? $this->contactParamsToSoap(new ContactParams($contactResults['billing'], false))
+                        ? $this->contactParamsToSoap($this->contactResultToParams($contactResults['billing']))
                         : $registrantSoapParams
                     );
                 break;
@@ -293,11 +293,11 @@ class DomainNameApiSoapApi implements DomainNameApiInterface
                 $request
                     ->setRegistrantContact($registrantSoapParams)
                     ->setAdministrativeContact(isset($contactResults['admin'])
-                        ? $this->contactParamsToSoap(new ContactParams($contactResults['admin'], false))
+                        ? $this->contactParamsToSoap($this->contactResultToParams($contactResults['admin']))
                         : $registrantSoapParams
                     )->setTechnicalContact($this->contactParamsToSoap($params->contact))
                     ->setBillingContact(isset($contactResults['billing'])
-                        ? $this->contactParamsToSoap(new ContactParams($contactResults['billing'], false))
+                        ? $this->contactParamsToSoap($this->contactResultToParams($contactResults['billing']))
                         : $registrantSoapParams
                     );
                 break;
@@ -307,10 +307,10 @@ class DomainNameApiSoapApi implements DomainNameApiInterface
                 $request
                     ->setRegistrantContact($registrantSoapParams)
                     ->setAdministrativeContact(isset($contactResults['admin'])
-                        ? $this->contactParamsToSoap(new ContactParams($contactResults['admin'], false))
+                        ? $this->contactParamsToSoap($this->contactResultToParams($contactResults['admin']))
                         : $registrantSoapParams
                     )->setTechnicalContact(isset($contactResults['tech'])
-                        ? $this->contactParamsToSoap(new ContactParams($contactResults['tech'], false))
+                        ? $this->contactParamsToSoap($this->contactResultToParams($contactResults['tech']))
                         : $registrantSoapParams
                     )
                     ->setBillingContact($this->contactParamsToSoap($params->contact));
@@ -408,7 +408,18 @@ class DomainNameApiSoapApi implements DomainNameApiInterface
     }
 
     /**
-     * @throws \Propaganistas\LaravelPhone\Exceptions\NumberParseException
+     * Make contact params from a contact result. Auto-validation is off.
+     */
+    private function contactResultToParams(ContactResult $contact): ContactParams
+    {
+        $params = new ContactParams($contact);
+        $params->autoValidation(false);
+
+        return $params;
+    }
+
+    /**
+     * @throws \libphonenumber\NumberParseException
      */
     private function contactParamsToSoap(ContactParams $params): ContactInfo
     {

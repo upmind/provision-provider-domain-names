@@ -546,8 +546,10 @@ class Provider extends DomainNames implements ProviderInterface
             }
         }
 
-        return DomainResult::create($domainInfo, false)
-            ->setMessage($msg);
+        $result = DomainResult::create($domainInfo);
+        $result->autoValidation(false);
+
+        return $result->setMessage($msg);
     }
 
     /**

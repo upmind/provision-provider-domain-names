@@ -315,7 +315,10 @@ class Provider extends DomainNames implements ProviderInterface
     {
         $domainInfo = $this->epp()->getDomainInfo($domain);
 
-        return DomainResult::create($domainInfo, false)->setMessage($msg);
+        $result = DomainResult::create($domainInfo);
+        $result->autoValidation(false);
+
+        return $result->setMessage($msg);
     }
 
     /**

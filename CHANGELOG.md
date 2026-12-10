@@ -14,6 +14,7 @@ All notable changes to the package will be documented in this file.
 - Send the InternetX `X-Domainrobot-Context` header as a string.
 - Use `PhoneNumber::toLibPhoneObject()` in LogicBoxes and OpenProvider. laravel-phone 6 removed `getPhoneNumberInstance()`.
 - Remove the `getGuzzleHandlerStack()` argument in Hexonet. Base v5 removed it.
+- Remove the `$autoValidation` argument from `DomainResult::__construct()`. Base v5 removed it from `DataSet`. Call `autoValidation(false)` on the instance.
 - Declare nullable parameters explicitly (PHP 8.4 deprecation).
 
 ## [v2.35.0](https://github.com/upmind-automation/provision-provider-domain-names/releases/tag/v2.35.0) - 2026-12-02

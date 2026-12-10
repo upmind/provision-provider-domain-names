@@ -440,6 +440,9 @@ class Provider extends DomainNames implements ProviderInterface
             $data = $this->api()->makeRequest([], "domain/domains/{$domain}");
 
             $authInfo = $data['authinfo'] ?? null;
+            // TODO: authinfo is optional in Gandi's domain details. When missing, we could reset it via
+            //  PUT domain/domains/{domain}/authinfo (async, 201; some registries return 400) and fetch it again.
+            //  @link https://api.gandi.net/docs/domains/#put-v5-domain-domains-domain-authinfo
             if (empty($authInfo)) {
                 $this->errorResult("EPP code not available for domain {$domain}", ['domain' => $domain]);
             }

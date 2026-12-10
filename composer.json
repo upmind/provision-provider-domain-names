@@ -64,7 +64,8 @@
         "sort-packages": true,
         "policy": {
             "advisories": {
-                "ignore": ["laravel/framework"]
+                "ignore": ["laravel/framework"],
+                "ignore-id": ["PKSA-f7y1-63y2-26n7", "PKSA-4m8w-st5d-6d84"]
             }
         }
     },

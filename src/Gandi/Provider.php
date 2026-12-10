@@ -100,6 +100,11 @@ class Provider extends DomainNames implements ProviderInterface
     }
 
     /**
+     * Additional fields are passed as-is to Gandi's extra_parameters, so keys must use Gandi's
+     * TLD-specific parameter names (e.g. x-au_registrant_domain_relation).
+     *
+     * @link https://api.gandi.net/docs/domains/#appendix-Domain-Extra-Parameters
+     *
      * @throws \Throwable
      * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
      */

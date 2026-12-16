@@ -11,12 +11,19 @@ use Upmind\ProvisionProviders\DomainNames\Data\RegisterContactParams;
 use Upmind\ProvisionProviders\DomainNames\Helper\Utils;
 use Upmind\ProvisionProviders\DomainNames\CentralNicReseller\Data\Configuration;
 use CNIC\ClientFactory as CF;
-use CNIC\CNR\SessionClient as CentralNicResellerClient;
 use CNIC\HEXONET\Response as HexonetResponse;
 
 class CentralNicResellerApi
 {
-    protected CentralNicResellerClient $client;
+    /**
+     * @var \CNIC\CNR\SessionClient
+     */
+    protected $client;
+
+    /**
+     * Flag indicating CNR API uses session-based authentication, can be overridden.
+     */
+    protected bool $sessionBasedApi = true;
 
     /**
      * @throws \Exception
@@ -30,14 +37,22 @@ class CentralNicResellerApi
             case 'centralnic-reseller':
             case 'cnr':
             default:
+                // Set session-based API flag for CNR
                 $registrar = 'CNR'; // CNR is the default registrar
         }
 
         $this->client = $this->establishConnection($configuration, $logger, $registrar);
     }
 
+    /**
+     * Close session for session based API client instances (CNR).
+     */
     public function __destruct()
     {
+        if ($this->sessionBasedApi === false) {
+            return;
+        }
+
         $this->client->logout();
     }
 
@@ -50,8 +65,8 @@ class CentralNicResellerApi
         Configuration $configuration,
         LoggerInterface $logger,
         string $registrar = 'CNR' // Default to CNR if not specified
-    ): CentralNicResellerClient {
-        /** @var \CNIC\CNR\SessionClient $client */
+    ) {
+        /** @var \CNIC\CNR\SessionClient|\CNIC\MONIKER\SessionClient $client */
         $client = CF::getClient([
             'registrar' => $registrar
         ]);
@@ -59,10 +74,10 @@ class CentralNicResellerApi
         $client->setCredentials($configuration->username, $configuration->password);
 
         // Set Environment
-        if ($configuration->sandbox) {
+        if ($configuration->isSandbox()) {
             $client
                 ->useOTESystem()
-                ->setURL('https://api-ote.rrpproxy.net/api/call.cgi');
+                ->setURL($this->getSandboxApiUrl());
         }
 
         // Set Logging and Logger Handler
@@ -78,7 +93,7 @@ class CentralNicResellerApi
      *
      * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
      */
-    private function runCommand(string $command, array $parameters = []): HexonetResponse
+    protected function runCommand(string $command, array $parameters = []): HexonetResponse
     {
         // Build the Payload
         $requestData = [
@@ -302,5 +317,10 @@ class CentralNicResellerApi
     public function checkDomain(string $domain): array
     {
         return $this->runCommand('CheckDomain', ['domain' => $domain])->getHash();
+    }
+
+    protected function getSandboxApiUrl(): string
+    {
+        return 'https://api-ote.rrpproxy.net/api/call.cgi';
     }
 }

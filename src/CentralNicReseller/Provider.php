@@ -556,14 +556,14 @@ class Provider extends DomainNames implements ProviderInterface
 
     private function resolveAPIURL(): string
     {
-        return $this->configuration->sandbox
+        return $this->configuration->isSandbox()
             ? 'ssl://epp-ote.rrpproxy.net'
             : 'ssl://epp.rrpproxy.net';
     }
 
     private function resolveAPIPort(): int
     {
-        return $this->configuration->sandbox
+        return $this->configuration->isSandbox()
             ? 1700
             : 700;
     }

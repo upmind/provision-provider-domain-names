@@ -5,14 +5,16 @@ declare(strict_types=1);
 namespace Upmind\ProvisionProviders\DomainNames\Moniker;
 
 use Upmind\ProvisionBase\Provider\DataSet\AboutData;
-use Upmind\ProvisionProviders\DomainNames\CentralNicReseller\Helper\CentralNicResellerApi;
 use Upmind\ProvisionProviders\DomainNames\CentralNicReseller\Provider as CentralNicResellerProvider;
 use Upmind\ProvisionProviders\DomainNames\Moniker\Data\Configuration;
+use Upmind\ProvisionProviders\DomainNames\Moniker\Helper\MonikerApi;
 
 /**
  * Moniker provider.
  *
  * Moniker is using the same API as CentralNic Reseller, so it extends it, but passing 'MONIKER' as the registrar.
+ *
+ * @property MonikerApi|null $api
  */
 class Provider extends CentralNicResellerProvider
 {
@@ -35,13 +37,13 @@ class Provider extends CentralNicResellerProvider
     /**
      * @throws \Exception
      */
-    protected function api(): CentralNicResellerApi
+    protected function api(): MonikerApi
     {
         if (isset($this->api)) {
             return $this->api;
         }
 
-        $this->api = new CentralNicResellerApi($this->configuration, $this->getLogger(), 'MONIKER');
+        $this->api = new MonikerApi($this->configuration, $this->getLogger(), 'MONIKER');
 
         return $this->api;
     }

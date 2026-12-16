@@ -61,10 +61,10 @@ use Upmind\ProvisionProviders\DomainNames\Data\GlueRecordsResult;
 class Provider extends DomainNames implements ProviderInterface
 {
     protected Configuration $configuration;
-    protected EppConnection|null $connection = null;
+    protected ?EppConnection $connection = null;
 
-    protected EppHelper|null $epp = null;
-    protected CentralNicResellerApi|null $api = null;
+    protected ?EppHelper $epp = null;
+    protected ?CentralNicResellerApi $api = null;
 
     private const MAX_CUSTOM_NAMESERVERS = 13;
 
@@ -138,9 +138,9 @@ class Provider extends DomainNames implements ProviderInterface
     /**
      * @param string[] $tlds
      *
-     * @return string[] Only TLDs which CNR can check for availability
+     * @return string[] Only TLDs which can be reliably checked for availability
      */
-    private function filterCheckableTlds(array $tlds): array
+    protected function filterCheckableTlds(array $tlds): array
     {
         /**
          * Without leading dot, to align with Utils::getRootTld().

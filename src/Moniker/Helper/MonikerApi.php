@@ -7,7 +7,11 @@ namespace Upmind\ProvisionProviders\DomainNames\Moniker\Helper;
 use CNIC\HEXONET\Response as HexonetResponse;
 use Upmind\ProvisionBase\Exception\ProvisionFunctionError;
 use Upmind\ProvisionProviders\DomainNames\CentralNicReseller\Helper\CentralNicResellerApi;
+use Upmind\ProvisionProviders\DomainNames\Data\ContactData;
 use Upmind\ProvisionProviders\DomainNames\Data\ContactParams;
+use Upmind\ProvisionProviders\DomainNames\Data\DacDomain;
+use Upmind\ProvisionProviders\DomainNames\Data\Enums\ContactType;
+use Upmind\ProvisionProviders\DomainNames\Data\GlueRecord;
 use Upmind\ProvisionProviders\DomainNames\Data\RegisterContactParams;
 use Upmind\ProvisionProviders\DomainNames\Helper\Utils;
 
@@ -159,13 +163,12 @@ class MonikerApi extends CentralNicResellerApi
     }
 
     /**
-     * Moniker has no equivalent of CNR's StatusDomainHistory.
-     *
-     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     * Moniker has no equivalent of CNR's StatusDomainHistory, so return an empty history;
+     * the provider then reports the status of a domain which is not in the account as unknown.
      */
     public function statusDomainHistory(string $domain): array
     {
-        throw ProvisionFunctionError::create('Operation not supported');
+        return ['PROPERTY' => []];
     }
 
     /**
@@ -178,6 +181,263 @@ class MonikerApi extends CentralNicResellerApi
     public function checkDomain(string $domain): array
     {
         return $this->runCommand('Domain/Check', ['Domain' => $domain])->getHash();
+    }
+
+    /**
+     * @param string[] $domains
+     *
+     * @return DacDomain[]
+     */
+    public function checkMultipleDomains(array $domains): array
+    {
+        return array_map(function (string $domain): DacDomain {
+            try {
+                $status = $this->checkDomain($domain)['status'] ?? null;
+                $description = sprintf(
+                    'Domain is %s to register',
+                    $status === 'AVAILABLE' ? 'available' : 'not available'
+                );
+            } catch (ProvisionFunctionError $e) {
+                $status = null;
+                $description = $e->getMessage();
+            }
+
+            return DacDomain::create([
+                'domain' => $domain,
+                'description' => $description,
+                'tld' => Utils::getTld($domain),
+                'can_register' => $status === 'AVAILABLE',
+                'can_transfer' => $status === 'UNAVAILABLE',
+                'is_premium' => false,
+            ]);
+        }, $domains);
+    }
+
+    /**
+     * Get domain info, in the same structure as the CNR EPP helper.
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function getDomainInfo(string $domain): array
+    {
+        $info = $this->runCommand('Domain/Info', ['Domain' => $domain])->getHash();
+
+        $nameservers = [];
+        for ($i = 0; ; $i++) {
+            $index = 'nameserver_' . $i;
+
+            if (!isset($info[$index])) {
+                break;
+            }
+
+            $nameservers['ns' . ($i + 1)] = ['host' => $info[$index]];
+        }
+
+        return [
+            'id' => $info['domain'] ?? $domain,
+            'domain' => $info['domain'] ?? $domain,
+            'statuses' => array_values(array_filter([$info['domainstatus'] ?? null])),
+            'locked' => ($info['registrarlock'] ?? null) === 'ENABLED',
+            'auto_renew' => ($info['autorenew'] ?? null) === 'YES',
+            'whois_privacy' => in_array($info['privatewhois'] ?? null, ['FULL', 'PARTIAL', 'ENABLED'], true),
+            'registrant' => $this->parseContact($info, 'registrant'),
+            'billing' => $this->parseContact($info, 'billing'),
+            'tech' => $this->parseContact($info, 'technical'),
+            'admin' => $this->parseContact($info, 'admin'),
+            'ns' => $nameservers,
+            'created_at' => $this->formatDate($info['registrationdate'] ?? null),
+            'updated_at' => null,
+            'expires_at' => $this->formatDate($info['expirationdate'] ?? null),
+        ];
+    }
+
+    /**
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function renew(string $domain, int $period): void
+    {
+        $this->runCommand('Domain/Renew', [
+            'Domain' => $domain,
+            'Period' => $period . 'Y',
+        ]);
+    }
+
+    /**
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function getRegistrarLockStatus(string $domain): bool
+    {
+        $result = $this->runCommand('Domain/RegistrarLock/Status', ['Domain' => $domain])->getHash();
+
+        return ($result['registrar_lock_status'] ?? null) === 'LOCKED';
+    }
+
+    /**
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function setRegistrarLock(string $domain, bool $lock): void
+    {
+        $this->runCommand(
+            $lock ? 'Domain/RegistrarLock/Enable' : 'Domain/RegistrarLock/Disable',
+            ['Domain' => $domain]
+        );
+    }
+
+    /**
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function setRenewalMode(string $domain, bool $autoRenew): void
+    {
+        $this->runCommand('Domain/Update', [
+            'Domain' => $domain,
+            'AutoRenew' => $autoRenew ? 'YES' : 'NO',
+        ]);
+    }
+
+    /**
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function getDomainEppCode(string $domain): ?string
+    {
+        $info = $this->runCommand('Domain/Info', ['Domain' => $domain])->getHash();
+
+        return ($info['transferauthinfo'] ?? '') ?: null;
+    }
+
+    /**
+     * Update one of the domain's contacts and return the updated contact.
+     *
+     * @throws \Propaganistas\LaravelPhone\Exceptions\NumberParseException
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function updateContact(string $domain, ContactParams $contact, ContactType $contactType): ?ContactData
+    {
+        $types = [
+            ContactType::REGISTRANT => self::CONTACT_TYPE_REGISTRANT,
+            ContactType::ADMIN => self::CONTACT_TYPE_ADMIN,
+            ContactType::TECH => self::CONTACT_TYPE_TECH,
+            ContactType::BILLING => self::CONTACT_TYPE_BILLING,
+        ];
+
+        $type = $types[$contactType->getValue()] ?? null;
+
+        if ($type === null) {
+            throw ProvisionFunctionError::create('Unsupported contact type: ' . $contactType->getValue());
+        }
+
+        $this->runCommand(
+            'Domain/Update',
+            array_merge(['Domain' => $domain], $this->transformMonikerContactParams($contact, $type))
+        );
+
+        return $this->getDomainInfo($domain)[$contactType->getValue()];
+    }
+
+    /**
+     * Get the registrant email verification details: email, initiationdate, expirationdate, currentstatus.
+     *
+     * @return array<string,string>
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function getRegistrantVerification(string $domain): array
+    {
+        return $this->runCommand('Domain/RegistrantVerification/Info', ['Domain' => $domain])->getHash();
+    }
+
+    /**
+     * Start, or restart, the registrant email verification.
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function sendRegistrantVerification(string $domain): void
+    {
+        $this->runCommand('Domain/RegistrantVerification/Send', ['Domain' => $domain]);
+    }
+
+    /**
+     * @return GlueRecord[] Hosts (glue records) defined under the domain
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function listGlueRecords(string $domain): array
+    {
+        $result = $this->runCommand('Domain/Host/List', [
+            'Domain' => $domain,
+            'CompactList' => 'no',
+        ])->getHash();
+
+        $glueRecords = [];
+
+        for ($i = 1; $i <= (int) ($result['total_hosts'] ?? 0); $i++) {
+            $hostname = $result['host_' . $i . '_hostname'] ?? null;
+
+            if (!$hostname) {
+                continue;
+            }
+
+            $ips = [];
+            for ($j = 1; $j <= (int) ($result['host_' . $i . '_ipcount'] ?? 0); $j++) {
+                $index = 'host_' . $i . '_ip_' . $j;
+
+                if (!empty($result[$index])) {
+                    $ips[] = $result[$index];
+                }
+            }
+
+            $glueRecords[] = GlueRecord::create()
+                ->setHostname($hostname)
+                ->setIps($ips);
+        }
+
+        return $glueRecords;
+    }
+
+    /**
+     * Create the host, or replace its IPs if it already exists.
+     *
+     * @param string[] $ips
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function setGlueRecord(string $domain, string $hostname, array $ips): void
+    {
+        $exists = false;
+
+        foreach ($this->listGlueRecords($domain) as $glueRecord) {
+            if (strtolower($glueRecord->hostname) === $hostname) {
+                $exists = true;
+                break;
+            }
+        }
+
+        $this->runCommand($exists ? 'Domain/Host/Update' : 'Domain/Host/Create', [
+            'Host' => $hostname,
+            'IP_List' => implode(',', $ips),
+        ]);
+    }
+
+    /**
+     * Fails if the host is in use as a name server by any domain.
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function removeGlueRecord(string $hostname): void
+    {
+        $this->runCommand('Domain/Host/Delete', ['Host' => $hostname]);
+    }
+
+    /**
+     * Change the IPS tag of a .uk domain, transferring it away to the registrar with that tag.
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function changeTagDotUk(string $domain, string $newTag): void
+    {
+        $this->runCommand('Domain/ChangeTag/DotUK', [
+            'Domain' => $domain,
+            'NewTag' => $newTag,
+        ]);
     }
 
     protected function getSandboxApiUrl(): string
@@ -200,9 +460,15 @@ class MonikerApi extends CentralNicResellerApi
         $response = $this->client->request($parameters, $command);
 
         if ($response->isError()) {
-            throw ProvisionFunctionError::create(sprintf('Provider API Error: %s', $response->getDescription()))
+            $hash = $response->getHash();
+
+            // Some commands (e.g. Domain/Transfer/Initiate) report the error per product; never fall back to the SDK
+            // description, which reads "Command completed successfully" when Moniker sends no message
+            $message = $hash['message'] ?? $hash['product_0_message'] ?? 'Unknown error';
+
+            throw ProvisionFunctionError::create(sprintf('Provider API Error: %s', $message))
                 ->withData([
-                    'response' => $response->getHash(),
+                    'response' => $hash,
                 ]);
         }
 
@@ -234,6 +500,44 @@ class MonikerApi extends CentralNicResellerApi
         }
 
         return array_merge([], ...$params);
+    }
+
+    /**
+     * @param array<string,string> $info Domain/Info response hash
+     * @param string $type Moniker contact type in the response: registrant, admin, technical or billing
+     */
+    private function parseContact(array $info, string $type): ?ContactData
+    {
+        $prefix = 'contacts_' . $type . '_';
+        $get = static fn (string $field): string => trim((string) ($info[$prefix . $field] ?? ''));
+
+        if ($get('email') === '') {
+            return null;
+        }
+
+        return ContactData::create([
+            'name' => trim($get('firstname') . ' ' . $get('lastname')) ?: null,
+            'organisation' => $get('organization') ?: null,
+            'email' => $get('email'),
+            'phone' => $get('phonenumber') ?: null,
+            'address1' => $get('street') ?: null,
+            'city' => $get('city') ?: null,
+            'state' => $get('state') ?: null,
+            'postcode' => $get('postalcode') ?: null,
+            'country_code' => Utils::normalizeCountryCode($get('countrycode') ?: null),
+        ]);
+    }
+
+    /**
+     * @param string|null $date Date from the API (the SDK converts Y/m/d to Y-m-d), or n/a
+     */
+    private function formatDate(?string $date): ?string
+    {
+        if (empty($date) || strtolower($date) === 'n/a') {
+            return null;
+        }
+
+        return Utils::formatDate($date);
     }
 
     /**

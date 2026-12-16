@@ -2,6 +2,12 @@
 
 All notable changes to the package will be documented in this file.
 
+## Unreleased
+
+- Update Moniker to use the Moniker API for all functions
+- Add Moniker `getVerificationStatus()`, `resendVerificationEmail()`, `setGlueRecord()`, `removeGlueRecord()` and `updateIpsTag()` (`.uk` only)
+- Mask API credentials (`apikey`, `password`, `s_pw`) in CentralNic Reseller and Moniker debug logs
+
 ## [v2.35.0](https://github.com/upmind-automation/provision-provider-domain-names/releases/tag/v2.35.0) - 2026-12-02
 
 - Add OpusDNS `setGlueRecord()` and `removeGlueRecord()`

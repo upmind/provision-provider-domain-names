@@ -13,7 +13,7 @@ use Upmind\ProvisionProviders\DomainNames\Moniker\Helper\MonikerApi;
 /**
  * Moniker provider.
  *
- * Moniker is using the same API platform as InternetBS Reseller, so it extends it.
+ * Moniker runs on the Internet.bs platform.
  */
 class Provider extends InternetBSProvider
 {

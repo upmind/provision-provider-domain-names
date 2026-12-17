@@ -30,10 +30,6 @@ class Utils
             return null;
         }
 
-        if ($adjustHours) {
-            $dateObject->addHours($adjustHours);
-        }
-
         if (!is_null($format)) {
             return $dateObject->format($format);
         }

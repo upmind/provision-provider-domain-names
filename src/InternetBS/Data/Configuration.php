@@ -26,4 +26,19 @@ class Configuration extends DataSet
             'debug' => ['nullable', 'boolean'],
         ]);
     }
+
+    public function getApiKey(): string
+    {
+        return $this->api_key;
+    }
+
+    public function getPassword(): string
+    {
+        return $this->password;
+    }
+
+    public function isSandbox(): bool
+    {
+        return (bool) $this->sandbox;
+    }
 }

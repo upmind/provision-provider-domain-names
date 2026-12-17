@@ -42,7 +42,7 @@ class InternetBSApi
 
     public function getApiBaseUrl(): string
     {
-        return $this->configuration->sandbox
+        return $this->configuration->isSandbox()
             ? 'https://testapi.internet.bs'
             : 'https://api.internet.bs';
     }
@@ -59,8 +59,8 @@ class InternetBSApi
         $url = sprintf('%s/%s', $this->getApiBaseUrl(), ltrim($command, '/'));
 
         $query = array_merge($query, [
-            'ApiKey' => $this->configuration->api_key,
-            'Password' => $this->configuration->password,
+            'ApiKey' => $this->configuration->getApiKey(),
+            'Password' => $this->configuration->getPassword(),
             'ResponseFormat' => 'JSON'
         ]);
 

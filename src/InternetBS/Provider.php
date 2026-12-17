@@ -55,7 +55,10 @@ class Provider extends DomainNames implements ProviderInterface
 {
     protected Configuration $configuration;
 
-    protected InternetBSApi|null $api = null;
+    /**
+     * @var InternetBSApi|null The API instance for interacting with InternetBS
+     */
+    protected $api;
 
     public function __construct(Configuration $configuration)
     {
@@ -107,7 +110,7 @@ class Provider extends DomainNames implements ProviderInterface
 
         $this->checkRegisterParams($params);
 
-        if (!$this->configuration->sandbox) { // DAC requests always fail in sandbox
+        if (!$this->configuration->isSandbox()) { // DAC requests always fail in sandbox
             $checkResult = $this->api()->checkMultipleDomains([$domainName]);
 
             if (count($checkResult) < 1) {
@@ -410,7 +413,7 @@ class Provider extends DomainNames implements ProviderInterface
             ],
             'connect_timeout' => 10,
             'timeout' => 60,
-            'verify' => !$this->configuration->sandbox,
+            'verify' => !$this->configuration->isSandbox(),
             'handler' => $this->getGuzzleHandlerStack(),
         ]);
 

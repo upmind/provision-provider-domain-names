@@ -53,7 +53,7 @@ trait MocksInternetBSApi
     }
 
     /**
-     * Assert the request was sent to the command, with the parameters plus credentials.
+     * Assert the request was a POST to the command, with the parameters and credentials in the form body.
      *
      * @param array<string,string> $params
      */
@@ -62,11 +62,13 @@ trait MocksInternetBSApi
         $this->assertArrayHasKey($index, $this->requestHistory, sprintf('Request %d was not sent', $index));
 
         $request = $this->requestHistory[$index]['request'];
-        parse_str($request->getUri()->getQuery(), $query);
+        parse_str((string)$request->getBody(), $body);
 
         $this->assertSame('POST', $request->getMethod());
-        $this->assertSame($this->expectedBaseUrl() . $command, (string)$request->getUri()->withQuery(''));
-        $this->assertSame(array_merge($params, $this->expectedCredentials(), ['ResponseFormat' => 'JSON']), $query);
+        $this->assertSame($this->expectedBaseUrl() . $command, (string)$request->getUri());
+        $this->assertSame('', $request->getUri()->getQuery(), 'Parameters must not be in the URL');
+        $this->assertSame('application/x-www-form-urlencoded', $request->getHeaderLine('Content-Type'));
+        $this->assertSame(array_merge($params, $this->expectedCredentials(), ['ResponseFormat' => 'JSON']), $body);
     }
 
     protected function jsonResponse(array $data): Response
@@ -155,7 +157,7 @@ trait MocksInternetBSApi
                 'registrant' => $contact('Reg', 'Istrant'),
                 'privatewhois' => 0,
             ],
-            'transferauthinfo' => '0+F~iFblin',
+            'transferauthinfo' => 'example-auth-code',
             'dnssec' => 'disabled',
             'price' => ['ispremium' => 'NO'],
         ]);

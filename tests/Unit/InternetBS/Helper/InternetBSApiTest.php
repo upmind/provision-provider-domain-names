@@ -6,6 +6,7 @@ namespace Upmind\ProvisionProviders\DomainNames\Tests\Unit\InternetBS\Helper;
 
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Psr7\Request;
+use InvalidArgumentException;
 use Upmind\ProvisionBase\Exception\ProvisionFunctionError;
 use Upmind\ProvisionProviders\DomainNames\Data\DacDomain;
 use Upmind\ProvisionProviders\DomainNames\Data\GlueRecord;
@@ -94,6 +95,60 @@ class InternetBSApiTest extends TestCase
         $this->assertCount(2, $this->requestHistory);
         $this->assertRequestSent(0, '/Domain/Check', ['Domain' => 'example.com']);
         $this->assertRequestSent(1, '/Domain/Check', ['Domain' => 'example.net']);
+    }
+
+    public function test_post_request_sends_query_in_url_and_body_with_credentials_in_form_body(): void
+    {
+        $api = $this->createApi([
+            $this->successResponse(),
+        ]);
+
+        $api->makeRequest('/Domain/Update', ['Domain' => 'example.com'], ['AutoRenew' => 'NO']);
+
+        $request = $this->requestHistory[0]['request'];
+        parse_str($request->getUri()->getQuery(), $query);
+        parse_str((string)$request->getBody(), $body);
+
+        $this->assertSame('POST', $request->getMethod());
+        $this->assertSame(['Domain' => 'example.com'], $query);
+        $this->assertSame(
+            array_merge(['AutoRenew' => 'NO'], $this->expectedCredentials(), ['ResponseFormat' => 'JSON']),
+            $body
+        );
+    }
+
+    public function test_get_request_sends_query_and_credentials_in_url(): void
+    {
+        $api = $this->createApi([
+            $this->successResponse(),
+        ]);
+
+        $api->makeRequest('/Domain/Info', ['Domain' => 'example.com'], null, 'GET');
+
+        $request = $this->requestHistory[0]['request'];
+        parse_str($request->getUri()->getQuery(), $query);
+
+        $this->assertSame('GET', $request->getMethod());
+        $this->assertSame(
+            array_merge(['Domain' => 'example.com'], $this->expectedCredentials(), ['ResponseFormat' => 'JSON']),
+            $query
+        );
+        $this->assertSame('', (string)$request->getBody());
+    }
+
+    public function test_request_rejects_other_http_methods(): void
+    {
+        $api = $this->createApi([]);
+
+        try {
+            $api->makeRequest('/Domain/Info', [], ['Domain' => 'example.com'], 'PUT');
+
+            $this->fail('Expected InvalidArgumentException');
+        } catch (InvalidArgumentException $e) {
+            $this->assertSame('Invalid HTTP method: PUT', $e->getMessage());
+        }
+
+        $this->assertCount(0, $this->requestHistory);
     }
 
     public function test_get_registry_statuses(): void

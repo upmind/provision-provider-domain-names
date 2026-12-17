@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 namespace Upmind\ProvisionProviders\DomainNames\Tests\Unit\InternetBS;
 
+use GuzzleHttp\Client;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
+use Psr\Log\AbstractLogger;
 use Psr\Log\NullLogger;
+use ReflectionMethod;
 use ReflectionProperty;
 use Upmind\ProvisionBase\Exception\ProvisionFunctionError;
 use Upmind\ProvisionProviders\DomainNames\Data\DomainInfoParams;
@@ -237,6 +242,44 @@ class ProviderTest extends TestCase
         $this->assertCount(0, $this->requestHistory);
     }
 
+    public function test_request_log_masks_credentials_and_epp_code(): void
+    {
+        $logger = new class extends AbstractLogger {
+            public $messages = [];
+
+            public function log($level, $message, array $context = []): void
+            {
+                $this->messages[] = (string)$message;
+            }
+        };
+
+        $provider = $this->createProvider([]);
+        $provider->setLogger($logger);
+
+        // Send a request through the provider's own handler stack, with a mocked response
+        $getStack = new ReflectionMethod($provider, 'getGuzzleHandlerStack');
+        $getStack->setAccessible(true);
+        /** @var HandlerStack $stack */
+        $stack = $getStack->invoke($provider);
+        $stack->setHandler(new MockHandler([$this->domainInfoResponse('example.com', '2099/12/31')]));
+
+        $configuration = new ReflectionProperty($provider, 'configuration');
+        $configuration->setAccessible(true);
+        $apiClass = get_class($this->getApi($provider));
+        $api = new $apiClass(new Client(['handler' => $stack]), $configuration->getValue($provider));
+
+        $api->makeRequest('/Domain/Info', [], ['Domain' => 'example.com']);
+
+        $log = implode("\n", $logger->messages);
+        $credentials = $this->expectedCredentials();
+
+        $this->assertStringContainsString('Domain=example.com&ApiKey=[REDACTED]&Password=[REDACTED]', $log);
+        $this->assertStringNotContainsString('ApiKey=' . $credentials['ApiKey'], $log);
+        $this->assertStringNotContainsString($credentials['Password'], $log);
+        $this->assertStringContainsString('"transferauthinfo":"[REDACTED]"', $log);
+        $this->assertStringNotContainsString('example-auth-code', $log);
+    }
+
     /**
      * @param array<int,\GuzzleHttp\Psr7\Response|\Throwable> $responses
      */
@@ -263,6 +306,14 @@ class ProviderTest extends TestCase
      *
      * @return T
      */
+    protected function getApi(Provider $provider): InternetBSApi
+    {
+        $property = new ReflectionProperty(Provider::class, 'api');
+        $property->setAccessible(true);
+
+        return $property->getValue($provider);
+    }
+
     protected function withApi(Provider $provider, InternetBSApi $api): Provider
     {
         $provider->setLogger(new NullLogger());

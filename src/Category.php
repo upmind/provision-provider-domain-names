@@ -54,33 +54,6 @@ abstract class Category extends BaseCategory
     }
 
     /**
-     * Same stack as the base, but logs through a logger that masks credentials.
-     */
-    protected function getGuzzleHandlerStack(bool $debugLog = false): HandlerStack
-    {
-        $stack = HandlerStack::create();
-        $stack->push(Middleware::history($this->guzzleHistory));
-
-        $rewindMessageBody = function (MessageInterface $message) {
-            $message->getBody()->rewind();
-            return $message;
-        };
-
-        $stack->push(Middleware::mapRequest($rewindMessageBody), 'Rewind-Request-Stream-After-Logging');
-        $stack->push(Middleware::mapResponse($rewindMessageBody), 'Rewind-Response-Stream-After-Logging');
-        $stack->push(
-            Middleware::log(
-                new RedactingLogger($this->getLogger()),
-                new MessageFormatter(MessageFormatter::DEBUG . PHP_EOL),
-                LogLevel::DEBUG
-            ),
-            'Logger'
-        );
-
-        return $stack;
-    }
-
-    /**
      * Poll for the latest relevant domain event notifications e.g., successful transfer-in, domain deletion etc.
      */
     abstract public function poll(PollParams $params): PollResult;
@@ -192,4 +165,31 @@ abstract class Category extends BaseCategory
      * along with the expiry date and raw provider statuses.
      */
     abstract public function getStatus(DomainInfoParams $params): StatusResult;
+
+    /**
+     * Same stack as the base, but logs through a logger that masks credentials.
+     */
+    protected function getGuzzleHandlerStack(bool $debugLog = false): HandlerStack
+    {
+        $stack = HandlerStack::create();
+        $stack->push(Middleware::history($this->guzzleHistory));
+
+        $rewindMessageBody = function (MessageInterface $message) {
+            $message->getBody()->rewind();
+            return $message;
+        };
+
+        $stack->push(Middleware::mapRequest($rewindMessageBody), 'Rewind-Request-Stream-After-Logging');
+        $stack->push(Middleware::mapResponse($rewindMessageBody), 'Rewind-Response-Stream-After-Logging');
+        $stack->push(
+            Middleware::log(
+                new RedactingLogger($this->getLogger()),
+                new MessageFormatter(MessageFormatter::DEBUG . PHP_EOL),
+                LogLevel::DEBUG
+            ),
+            'Logger'
+        );
+
+        return $stack;
+    }
 }

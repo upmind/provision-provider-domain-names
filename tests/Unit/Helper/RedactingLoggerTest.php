@@ -85,6 +85,34 @@ class RedactingLoggerTest extends TestCase
                 'note: the Authorization: header is missing',
                 'note: the Authorization: header is missing',
             ],
+            'Enom and Namecheap transfer EPP codes' => [
+                'command=TP_CreateOrder&SLD1=example&AuthInfo1=abc123&EPPCode=base64:YWJj',
+                'command=TP_CreateOrder&SLD1=example&AuthInfo1=[REDACTED]&EPPCode=[REDACTED]',
+            ],
+            'XML elements' => [
+                '<interface-response><DomainName>example.com</DomainName><AuthInfo>abc123</AuthInfo>'
+                    . '<EPPKey>def456</EPPKey><Password>secret</Password></interface-response>',
+                '<interface-response><DomainName>example.com</DomainName><AuthInfo>[REDACTED]</AuthInfo>'
+                    . '<EPPKey>[REDACTED]</EPPKey><Password>[REDACTED]</Password></interface-response>',
+            ],
+            'XML namespaced EPP elements' => [
+                '<domain:authInfo><domain:pw>abc123</domain:pw></domain:authInfo><contact:pw roid="1">x</contact:pw>',
+                '<domain:authInfo><domain:pw>[REDACTED]</domain:pw></domain:authInfo><contact:pw roid="1">[REDACTED]</contact:pw>',
+            ],
+            'XML CDATA value' => [
+                '<authCode><![CDATA[a<b>&c]]></authCode>',
+                '<authCode>[REDACTED]</authCode>',
+            ],
+            'OpenSRS item keys' => [
+                "<item key=\"domain\">example.com</item>\n<item key=\"domain_auth_info\">abc123</item>\n"
+                    . "<item key='reg_password'>secret</item>",
+                "<item key=\"domain\">example.com</item>\n<item key=\"domain_auth_info\">[REDACTED]</item>\n"
+                    . "<item key='reg_password'>[REDACTED]</item>",
+            ],
+            'XML similar element names kept' => [
+                '<DomainPassword>keep</DomainPassword><pwHint>keep</pwHint><item key="password_hint">keep</item>',
+                '<DomainPassword>keep</DomainPassword><pwHint>keep</pwHint><item key="password_hint">keep</item>',
+            ],
             'no credentials' => [
                 '{"status":"SUCCESS","domain":"example.com"}',
                 '{"status":"SUCCESS","domain":"example.com"}',

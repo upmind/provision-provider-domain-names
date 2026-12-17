@@ -297,6 +297,14 @@ class ProviderTest extends TestCase
         );
     }
 
+    protected function getApi(Provider $provider): InternetBSApi
+    {
+        $property = new ReflectionProperty(Provider::class, 'api');
+        $property->setAccessible(true);
+
+        return $property->getValue($provider);
+    }
+
     /**
      * Use the given API client (with mocked responses) instead of the one the provider would create.
      *
@@ -306,14 +314,6 @@ class ProviderTest extends TestCase
      *
      * @return T
      */
-    protected function getApi(Provider $provider): InternetBSApi
-    {
-        $property = new ReflectionProperty(Provider::class, 'api');
-        $property->setAccessible(true);
-
-        return $property->getValue($provider);
-    }
-
     protected function withApi(Provider $provider, InternetBSApi $api): Provider
     {
         $provider->setLogger(new NullLogger());

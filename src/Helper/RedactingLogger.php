@@ -16,6 +16,10 @@ class RedactingLogger implements LoggerInterface
 
     /**
      * Form/query field names whose values must never be logged. Matched case-insensitively.
+     *
+     * This rule also matches an XML attribute with the same name, e.g. `<login password="secret"/>`.
+     * The value is masked, but the mask also removes the rest of the tag (`"secret"/>`), so the logged
+     * XML is malformed from that point. No provider in this package sends credentials as XML attributes.
      */
     protected const REDACT_FIELDS = [
         'ApiKey', // InternetBS, Moniker, ConnectReseller, Namecheap
@@ -23,6 +27,8 @@ class RedactingLogger implements LoggerInterface
         'Password', // InternetBS, Moniker, TPPWholesale
         'PW', // Enom
         'transferAuthInfo', // InternetBS, Moniker EPP code
+        'AuthInfo1', // Enom EPP code
+        'EPPCode', // Namecheap EPP code
     ];
 
     /**
@@ -46,6 +52,26 @@ class RedactingLogger implements LoggerInterface
         'authInfo',
         'auth_info',
         'domain_auth_info',
+        'transferAuthInfo',
+    ];
+
+    /**
+     * XML element names, and OpenSRS `<item key="...">` keys, whose text values must never be logged.
+     * Elements may have a namespace prefix, e.g. `<domain:pw>`. Matched case-insensitively.
+     */
+    protected const REDACT_XML_FIELDS = [
+        // Credentials
+        'password',
+        'reg_password',
+        'pw',
+        'newPW',
+        // EPP codes
+        'authCode',
+        'authInfo',
+        'auth_info',
+        'domain_auth_info',
+        'EPPCode',
+        'EPPKey',
         'transferAuthInfo',
     ];
 
@@ -78,7 +104,7 @@ class RedactingLogger implements LoggerInterface
     }
 
     /**
-     * Mask the values of sensitive HTTP headers, form/query fields and JSON properties.
+     * Mask the values of sensitive HTTP headers, form/query fields, JSON properties and XML elements.
      */
     public static function redact(string $text): string
     {
@@ -97,9 +123,22 @@ class RedactingLogger implements LoggerInterface
         );
 
         $jsonFields = implode('|', array_map('preg_quote', static::REDACT_JSON_FIELDS));
+        $text = (string)preg_replace(
+            sprintf('/("(?:%s)"\s*:\s*")(?:[^"\\\\]|\\\\.)*(")/i', $jsonFields),
+            '$1[REDACTED]$2',
+            $text
+        );
+
+        $xmlFields = implode('|', array_map('preg_quote', static::REDACT_XML_FIELDS));
+        $xmlValue = '(?:<!\[CDATA\[.*?\]\]>|[^<]*)';
+        $text = (string)preg_replace(
+            sprintf('/(<((?:[\w.-]+:)?(?:%s))(?:\s[^>]*)?>)%s(<\/\2>)/is', $xmlFields, $xmlValue),
+            '$1[REDACTED]$3',
+            $text
+        );
 
         return (string)preg_replace(
-            sprintf('/("(?:%s)"\s*:\s*")(?:[^"\\\\]|\\\\.)*(")/i', $jsonFields),
+            sprintf('/(<item\s+key\s*=\s*["\'](?:%s)["\']\s*>)%s(<\/item>)/is', $xmlFields, $xmlValue),
             '$1[REDACTED]$2',
             $text
         );

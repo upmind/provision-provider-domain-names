@@ -14,32 +14,6 @@ use Upmind\ProvisionProviders\DomainNames\Tests\Unit\InternetBS\Helper\InternetB
  */
 class MonikerApiTest extends InternetBSApiTest
 {
-    public function test_check_multiple_domains_sends_one_request_per_domain_with_credentials(): void
-    {
-        $api = $this->createApi([
-            $this->checkResponse('AVAILABLE', 'example.com'),
-            $this->checkResponse('AVAILABLE', 'example.net'),
-        ]);
-
-        $api->checkMultipleDomains(['example.com', 'example.net']);
-
-        $this->assertCount(2, $this->requestHistory);
-
-        foreach (['example.com', 'example.net'] as $i => $domain) {
-            $request = $this->requestHistory[$i]['request'];
-            parse_str($request->getUri()->getQuery(), $query);
-
-            $this->assertSame('POST', $request->getMethod());
-            $this->assertSame('https://testapi.moniker.com/Domain/Check', (string)$request->getUri()->withQuery(''));
-            $this->assertSame([
-                'Domain' => $domain,
-                'ApiKey' => 'monikerapi',
-                'Password' => 'monikerpass',
-                'ResponseFormat' => 'JSON',
-            ], $query);
-        }
-    }
-
     public function test_api_base_url_depends_on_sandbox(): void
     {
         $this->assertSame('https://testapi.moniker.com', $this->createMonikerApi(true)->getApiBaseUrl());
@@ -57,6 +31,19 @@ class MonikerApiTest extends InternetBSApiTest
         $this->assertSame('my-api-key', $configuration->getApiKey());
         $this->assertSame('my-password', $configuration->getPassword());
         $this->assertFalse($configuration->isSandbox());
+    }
+
+    protected function expectedBaseUrl(): string
+    {
+        return 'https://testapi.moniker.com';
+    }
+
+    protected function expectedCredentials(): array
+    {
+        return [
+            'ApiKey' => 'monikerapi',
+            'Password' => 'monikerpass',
+        ];
     }
 
     /**

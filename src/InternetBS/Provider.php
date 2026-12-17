@@ -86,6 +86,7 @@ class Provider extends DomainNames implements ProviderInterface
     }
 
     /**
+     * @throws \Throwable
      * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
      * @throws \Throwable
      */
@@ -94,7 +95,7 @@ class Provider extends DomainNames implements ProviderInterface
         $sld = Utils::normalizeSld($params->sld);
 
         $domains = array_map(
-            fn ($tld) => $sld . "." . Utils::normalizeTld($tld),
+            static fn ($tld) => $sld . "." . Utils::normalizeTld($tld),
             $params->tlds
         );
 
@@ -116,16 +117,14 @@ class Provider extends DomainNames implements ProviderInterface
 
         $this->checkRegisterParams($params);
 
-        if (!$this->configuration->isSandbox()) { // DAC requests always fail in sandbox
-            $checkResult = $this->api()->checkMultipleDomains([$domainName]);
+        $checkResult = $this->api()->checkMultipleDomains([$domainName]);
 
-            if (count($checkResult) < 1) {
-                throw $this->errorResult('Empty domain availability check result');
-            }
+        if (count($checkResult) < 1) {
+            $this->errorResult('Empty domain availability check result');
+        }
 
-            if (!$checkResult[0]->can_register) {
-                throw $this->errorResult('This domain is not available to register');
-            }
+        if (!$checkResult[0]->can_register) {
+            $this->errorResult('This domain is not available to register');
         }
 
         $contacts = [

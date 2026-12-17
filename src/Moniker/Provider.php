@@ -6,7 +6,6 @@ namespace Upmind\ProvisionProviders\DomainNames\Moniker;
 
 use GuzzleHttp\Client;
 use Upmind\ProvisionBase\Provider\DataSet\AboutData;
-use Upmind\ProvisionProviders\DomainNames\InternetBS\Helper\InternetBSApi;
 use Upmind\ProvisionProviders\DomainNames\InternetBS\Provider as InternetBSProvider;
 use Upmind\ProvisionProviders\DomainNames\Moniker\Data\Configuration;
 use Upmind\ProvisionProviders\DomainNames\Moniker\Helper\MonikerApi;

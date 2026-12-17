@@ -6,6 +6,7 @@ namespace Upmind\ProvisionProviders\DomainNames\InternetBS;
 
 use GuzzleHttp\Client;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Str;
 use Throwable;
 use UnexpectedValueException;
 use Upmind\ProvisionBase\Provider\Contract\ProviderInterface;
@@ -39,7 +40,6 @@ use Upmind\ProvisionProviders\DomainNames\Data\StatusResult;
 use Upmind\ProvisionProviders\DomainNames\InternetBS\Data\Configuration;
 use Upmind\ProvisionProviders\DomainNames\Helper\Utils;
 use Upmind\ProvisionProviders\DomainNames\InternetBS\Helper\InternetBSApi;
-
 use Upmind\ProvisionProviders\DomainNames\Data\VerificationStatusParams;
 use Upmind\ProvisionProviders\DomainNames\Data\VerificationStatusResult;
 use Upmind\ProvisionProviders\DomainNames\Data\ResendVerificationParams;
@@ -239,13 +239,19 @@ class Provider extends DomainNames implements ProviderInterface
     }
 
     /**
-     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     * @inheritDoc
      */
-    private function _getInfo(string $domainName, string $message): DomainResult
+    public function enableDnssec(EnableDnssecParams $params): DomainResult
     {
-        $domainInfo = $this->api()->getDomainInfo($domainName);
+        $this->errorResult('Operation not supported', $params);
+    }
 
-        return DomainResult::create($domainInfo)->setMessage($message);
+    /**
+     * @inheritDoc
+     */
+    public function disableDnssec(DisableDnssecParams $params): DomainResult
+    {
+        $this->errorResult('Operation not supported', $params);
     }
 
     /**
@@ -378,11 +384,161 @@ class Provider extends DomainNames implements ProviderInterface
     }
 
     /**
+     * Change the IPS tag of a .uk domain. This transfers the domain away to the registrar with the given tag.
+     *
+     * @throws \Throwable
      * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
      */
     public function updateIpsTag(IpsTagParams $params): ResultData
     {
-        $this->errorResult('Operation not supported');
+        $domainName = Utils::getDomain($params->sld, $params->tld);
+
+        if (Utils::getRootTld($params->tld) !== 'uk') {
+            $this->errorResult('IPS tag can only be changed for .uk domains');
+        }
+
+        try {
+            $this->api()->changeTagDotUk($domainName, $params->ips_tag);
+
+            return $this->okResult(sprintf('IPS tag for domain %s has been changed!', $domainName));
+        } catch (Throwable $e) {
+            $this->handleException($e);
+        }
+    }
+
+    /**
+     * @throws \Throwable
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function getVerificationStatus(VerificationStatusParams $params): VerificationStatusResult
+    {
+        $domainName = Utils::getDomain($params->sld, $params->tld);
+
+        try {
+            $result = $this->api()->getRegistrantVerification($domainName);
+
+            $status = mb_strtolower((string)($result['currentstatus'] ?? '')) ?: 'unknown';
+            $deadline = !empty($result['expirationdate']) ? Utils::formatDate($result['expirationdate']) : null;
+
+            return VerificationStatusResult::create([
+                'icann_verification_status' => $status,
+                'verification_deadline' => $deadline,
+                'provider_specific_data' => array_diff_key($result, array_flip(['transactid', 'status'])),
+            ]);
+        } catch (Throwable $e) {
+            $this->handleException($e);
+        }
+    }
+
+    /**
+     * @throws \Throwable
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function resendVerificationEmail(ResendVerificationParams $params): ResendVerificationResult
+    {
+        $domainName = Utils::getDomain($params->sld, $params->tld);
+
+        try {
+            $this->api()->sendRegistrantVerification($domainName);
+
+            return ResendVerificationResult::create([
+                'success' => true,
+                'message' => 'Verification email sent successfully',
+            ]);
+        } catch (Throwable $e) {
+            $this->handleException($e);
+        }
+    }
+
+    /**
+     * @throws \Throwable
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function setGlueRecord(SetGlueRecordParams $params): GlueRecordsResult
+    {
+        $domainName = Utils::getDomain($params->sld, $params->tld);
+        $hostname = $this->getGlueRecordHostname($params->hostname, $domainName);
+
+        $ips = array_values(array_unique(array_filter([
+            $params->ip_1,
+            $params->ip_2,
+            $params->ip_3,
+            $params->ip_4,
+        ])));
+
+        try {
+            $this->api()->setGlueRecord($domainName, $hostname, $ips);
+
+            return GlueRecordsResult::create()
+                ->setGlueRecords($this->api()->listGlueRecords($domainName))
+                ->setMessage(sprintf('Glue record %s set', $hostname));
+        } catch (Throwable $e) {
+            $this->handleException($e);
+        }
+    }
+
+    /**
+     * @throws \Throwable
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function removeGlueRecord(RemoveGlueRecordParams $params): GlueRecordsResult
+    {
+        $domainName = Utils::getDomain($params->sld, $params->tld);
+        $hostname = $this->getGlueRecordHostname($params->hostname, $domainName);
+
+        try {
+            $this->api()->removeGlueRecord($hostname);
+
+            return GlueRecordsResult::create()
+                ->setGlueRecords($this->api()->listGlueRecords($domainName))
+                ->setMessage(sprintf('Glue record %s removed', $hostname));
+        } catch (Throwable $e) {
+            $this->handleException($e);
+        }
+    }
+
+    /**
+     * There is no domain history, so a domain which is not in the account has an unknown status.
+     *
+     * @throws \Throwable
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function getStatus(DomainInfoParams $params): StatusResult
+    {
+        $domainName = Utils::getDomain($params->sld, $params->tld);
+
+        try {
+            $statuses = $this->api()->getRegistryStatuses($domainName);
+            $expiryDate = $this->api()->getDomainInfo($domainName)['expires_at'];
+        } catch (ProvisionFunctionError $e) {
+            if (!$this->errorIsDomainNotFound($e)) {
+                throw $e;
+            }
+
+            return StatusResult::create()
+                ->setStatus(StatusResult::STATUS_UNKNOWN)
+                ->setExpiresAt(null)
+                ->setExtra(['error' => $e->getMessage()]);
+        } catch (Throwable $e) {
+            $this->handleException($e);
+        }
+
+        $expiresAt = $expiryDate ? Utils::parseDate($expiryDate) : null;
+
+        if (in_array('pendingDelete', $statuses, true)) {
+            // queued for deletion, will be released to the registry
+            $status = StatusResult::STATUS_CANCELLED;
+        } elseif (in_array('redemptionPeriod', $statuses, true) || ($expiresAt !== null && $expiresAt->isPast())) {
+            // expired; can still be restored during redemption
+            $status = StatusResult::STATUS_EXPIRED;
+        } else {
+            $status = StatusResult::STATUS_ACTIVE;
+        }
+
+        return StatusResult::create()
+            ->setStatus($status)
+            ->setExpiresAt($expiresAt)
+            ->setRawStatuses($statuses);
     }
 
     /**
@@ -420,61 +576,34 @@ class Provider extends DomainNames implements ProviderInterface
     }
 
     /**
-     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     * Domains which are not in the account are reported as "permission is not granted".
      */
-    public function getVerificationStatus(VerificationStatusParams $params): VerificationStatusResult
+    protected function errorIsDomainNotFound(Throwable $e): bool
     {
-        $this->errorResult('Operation not supported', $params);
+        return Str::contains(mb_strtolower($e->getMessage()), ['permission is not granted', 'does not exist']);
     }
 
     /**
      * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
      */
-    public function resendVerificationEmail(ResendVerificationParams $params): ResendVerificationResult
+    private function _getInfo(string $domainName, string $message): DomainResult
     {
-        $this->errorResult('Operation not supported', $params);
+        $domainInfo = $this->api()->getDomainInfo($domainName);
+
+        return DomainResult::create($domainInfo)->setMessage($message);
     }
 
     /**
-     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     * Lowercase the glue record hostname and scope it to the domain (e.g. "ns1" => "ns1.example.com").
      */
-    public function setGlueRecord(SetGlueRecordParams $params): GlueRecordsResult
+    private function getGlueRecordHostname(string $hostname, string $domainName): string
     {
-        $this->errorResult('Operation not supported', $params);
-    }
+        $hostname = mb_strtolower(trim($hostname, '.'));
 
-    /**
-     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
-     */
-    public function removeGlueRecord(RemoveGlueRecordParams $params): GlueRecordsResult
-    {
-        $this->errorResult('Operation not supported', $params);
-    }
+        if ($hostname !== $domainName && !Str::endsWith($hostname, '.' . $domainName)) {
+            $hostname .= '.' . $domainName;
+        }
 
-    /**
-     * @inheritDoc
-     */
-    public function enableDnssec(EnableDnssecParams $params): DomainResult
-    {
-        $this->errorResult('Operation not supported', $params);
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function disableDnssec(DisableDnssecParams $params): DomainResult
-    {
-        $this->errorResult('Operation not supported', $params);
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function getStatus(DomainInfoParams $params): StatusResult
-    {
-        return StatusResult::create()
-            ->setStatus(StatusResult::STATUS_NOT_IMPLEMENTED)
-            ->setExpiresAt(null)
-            ->setRawStatuses(null);
+        return $hostname;
     }
 }

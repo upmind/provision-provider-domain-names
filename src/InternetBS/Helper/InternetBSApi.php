@@ -6,6 +6,7 @@ namespace Upmind\ProvisionProviders\DomainNames\InternetBS\Helper;
 
 use GuzzleHttp\Client;
 use GuzzleHttp\Promise\Promise;
+use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Promise\Utils as PromiseUtils;
 use GuzzleHttp\Psr7\Response;
 use Upmind\ProvisionBase\Exception\ProvisionFunctionError;
@@ -141,11 +142,17 @@ class InternetBSApi
     }
 
     /**
+     * Check the domains concurrently, since the API checks one domain per request.
+     *
+     * A domain whose check fails (e.g. unsupported extension) is returned as not available with the error
+     * as its description, so it doesn't fail the other domains. If every check fails (e.g. invalid
+     * credentials), the first error is thrown.
+     *
      * @param string[] $domains
      *
      * @return DacDomain[]
      *
-     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     * @throws \Throwable
      */
     public function checkMultipleDomains(array $domains)
     {
@@ -159,10 +166,6 @@ class InternetBSApi
                         $canRegister ? 'available' : 'not available'
                     );
 
-                    if ($result['status'] === 'FAILURE') {
-                        $description = $result['message'] ?? 'Domain not available to register or transfer';
-                    }
-
                     return DacDomain::create([
                         'domain' => $result['domain'],
                         'description' => $description,
@@ -174,7 +177,34 @@ class InternetBSApi
                 });
         }, $domains);
 
-        return PromiseUtils::all($promises)->wait();
+        $results = PromiseUtils::settle($promises)->wait();
+
+        $rejected = array_filter($results, function (array $result) {
+            return $result['state'] === PromiseInterface::REJECTED;
+        });
+
+        if (count($rejected) === count($results) && $first = reset($rejected)) {
+            throw $first['reason'];
+        }
+
+        return array_map(function (array $result, string $domain) {
+            if ($result['state'] === PromiseInterface::FULFILLED) {
+                return $result['value'];
+            }
+
+            $error = $result['reason'];
+
+            return DacDomain::create([
+                'domain' => $domain,
+                'description' => $error instanceof ProvisionFunctionError
+                    ? $error->getMessage()
+                    : 'Domain availability check failed',
+                'tld' => Utils::getTld($domain),
+                'can_register' => false,
+                'can_transfer' => false,
+                'is_premium' => false,
+            ]);
+        }, $results, array_values($domains));
     }
 
     /**

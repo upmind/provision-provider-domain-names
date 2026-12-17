@@ -4,26 +4,19 @@ declare(strict_types=1);
 
 namespace Upmind\ProvisionProviders\DomainNames\Tests\Unit\InternetBS\Helper;
 
-use GuzzleHttp\Client;
 use GuzzleHttp\Exception\ConnectException;
-use GuzzleHttp\Handler\MockHandler;
-use GuzzleHttp\HandlerStack;
-use GuzzleHttp\Middleware;
 use GuzzleHttp\Psr7\Request;
-use GuzzleHttp\Psr7\Response;
-use Psr\Http\Message\RequestInterface;
 use Upmind\ProvisionBase\Exception\ProvisionFunctionError;
 use Upmind\ProvisionProviders\DomainNames\Data\DacDomain;
+use Upmind\ProvisionProviders\DomainNames\Data\GlueRecord;
 use Upmind\ProvisionProviders\DomainNames\InternetBS\Data\Configuration;
 use Upmind\ProvisionProviders\DomainNames\InternetBS\Helper\InternetBSApi;
 use Upmind\ProvisionProviders\DomainNames\Tests\TestCase;
+use Upmind\ProvisionProviders\DomainNames\Tests\Unit\InternetBS\MocksInternetBSApi;
 
 class InternetBSApiTest extends TestCase
 {
-    /**
-     * @var array<int,array{request:RequestInterface}> Requests sent to the mock handler
-     */
-    protected array $requestHistory = [];
+    use MocksInternetBSApi;
 
     public function test_check_multiple_domains_maps_available_and_unavailable_domains(): void
     {
@@ -79,7 +72,7 @@ class InternetBSApiTest extends TestCase
     {
         $api = $this->createApi([
             $this->checkResponse('AVAILABLE', 'example.com'),
-            new ConnectException('Connection timed out', new Request('POST', 'https://testapi.internet.bs/Domain/Check')),
+            new ConnectException('Connection timed out', new Request('POST', 'https://example.com/Domain/Check')),
         ]);
 
         $domains = $api->checkMultipleDomains(['example.com', 'example.net']);
@@ -99,24 +92,173 @@ class InternetBSApiTest extends TestCase
         $api->checkMultipleDomains(['example.com', 'example.net']);
 
         $this->assertCount(2, $this->requestHistory);
+        $this->assertRequestSent(0, '/Domain/Check', ['Domain' => 'example.com']);
+        $this->assertRequestSent(1, '/Domain/Check', ['Domain' => 'example.net']);
+    }
 
-        foreach (['example.com', 'example.net'] as $i => $domain) {
-            $request = $this->requestHistory[$i]['request'];
-            parse_str($request->getUri()->getQuery(), $query);
+    public function test_get_registry_statuses(): void
+    {
+        $api = $this->createApi([
+            $this->registryStatusResponse('example.com', ['ok', 'clientTransferProhibited', 'inactive']),
+        ]);
 
-            $this->assertSame('POST', $request->getMethod());
-            $this->assertSame('https://testapi.internet.bs/Domain/Check', (string)$request->getUri()->withQuery(''));
-            $this->assertSame([
-                'Domain' => $domain,
-                'ApiKey' => 'testapi',
-                'Password' => 'testpass',
-                'ResponseFormat' => 'JSON',
-            ], $query);
-        }
+        $this->assertSame(['ok', 'clientTransferProhibited', 'inactive'], $api->getRegistryStatuses('example.com'));
+        $this->assertRequestSent(0, '/Domain/RegistryStatus', ['Domain' => 'example.com']);
+    }
+
+    public function test_get_registry_statuses_returns_empty_list_without_statuses(): void
+    {
+        $api = $this->createApi([
+            $this->successResponse(['domain' => 'example.com']),
+        ]);
+
+        $this->assertSame([], $api->getRegistryStatuses('example.com'));
+    }
+
+    public function test_get_registry_statuses_throws_for_domain_not_in_account(): void
+    {
+        $api = $this->createApi([
+            $this->failureResponse('Permission denied! "example.com" permission is not granted.', 100005),
+        ]);
+
+        $this->expectException(ProvisionFunctionError::class);
+        $this->expectExceptionMessage('permission is not granted');
+
+        $api->getRegistryStatuses('example.com');
+    }
+
+    public function test_get_registrant_verification(): void
+    {
+        $api = $this->createApi([
+            $this->verificationInfoResponse(),
+        ]);
+
+        $result = $api->getRegistrantVerification('example.com');
+
+        $this->assertSame('PENDING', $result['currentstatus']);
+        $this->assertSame('2026/12/31', $result['expirationdate']);
+        $this->assertSame('domains-test@example.com', $result['email']);
+        $this->assertRequestSent(0, '/Domain/RegistrantVerification/Info', ['Domain' => 'example.com']);
+    }
+
+    public function test_send_registrant_verification(): void
+    {
+        $api = $this->createApi([
+            $this->successResponse(['operation' => 're-sent', 'currentstatus' => 'PENDING']),
+        ]);
+
+        $api->sendRegistrantVerification('example.com');
+
+        $this->assertRequestSent(0, '/Domain/RegistrantVerification/Send', ['Domain' => 'example.com']);
+    }
+
+    public function test_list_glue_records_parses_hosts_and_ips(): void
+    {
+        $api = $this->createApi([
+            $this->hostListResponse([
+                'ns1.example.com' => ['1.1.1.1', '8.8.4.4'],
+                'ns2.example.com' => ['1.0.0.1'],
+            ]),
+        ]);
+
+        $glueRecords = $api->listGlueRecords('example.com');
+
+        $this->assertCount(2, $glueRecords);
+        $this->assertGlueRecord($glueRecords[0], 'ns1.example.com', ['1.1.1.1', '8.8.4.4']);
+        $this->assertGlueRecord($glueRecords[1], 'ns2.example.com', ['1.0.0.1']);
+        $this->assertRequestSent(0, '/Domain/Host/List', ['Domain' => 'example.com', 'CompactList' => 'no']);
+    }
+
+    public function test_list_glue_records_returns_empty_list_without_hosts(): void
+    {
+        $api = $this->createApi([
+            $this->successResponse(['total_hosts' => 0, 'host' => []]),
+        ]);
+
+        $this->assertSame([], $api->listGlueRecords('example.com'));
+    }
+
+    public function test_set_glue_record_creates_a_new_host(): void
+    {
+        $api = $this->createApi([
+            $this->hostListResponse(['ns2.example.com' => ['1.0.0.1']]),
+            $this->successResponse(),
+        ]);
+
+        $api->setGlueRecord('example.com', 'ns1.example.com', ['1.1.1.1', '8.8.4.4']);
+
+        $this->assertCount(2, $this->requestHistory);
+        $this->assertRequestSent(1, '/Domain/Host/Create', [
+            'Host' => 'ns1.example.com',
+            'IP_List' => '1.1.1.1,8.8.4.4',
+        ]);
+    }
+
+    public function test_set_glue_record_updates_an_existing_host(): void
+    {
+        $api = $this->createApi([
+            $this->hostListResponse(['NS1.example.com' => ['9.9.9.9']]),
+            $this->successResponse(['host' => 'ns1.example.com', 'ip' => ['1.1.1.1']]),
+        ]);
+
+        $api->setGlueRecord('example.com', 'ns1.example.com', ['1.1.1.1']);
+
+        $this->assertCount(2, $this->requestHistory);
+        $this->assertRequestSent(1, '/Domain/Host/Update', [
+            'Host' => 'ns1.example.com',
+            'IP_List' => '1.1.1.1',
+        ]);
+    }
+
+    public function test_set_glue_record_throws_on_failure(): void
+    {
+        $api = $this->createApi([
+            $this->hostListResponse([]),
+            $this->failureResponse('"ns1.example.com" already exists!', 100022),
+        ]);
+
+        $this->expectException(ProvisionFunctionError::class);
+        $this->expectExceptionMessage('already exists');
+
+        $api->setGlueRecord('example.com', 'ns1.example.com', ['1.1.1.1']);
+    }
+
+    public function test_remove_glue_record(): void
+    {
+        $api = $this->createApi([
+            $this->successResponse(),
+        ]);
+
+        $api->removeGlueRecord('ns1.example.com');
+
+        $this->assertRequestSent(0, '/Domain/Host/Delete', ['Host' => 'ns1.example.com']);
+    }
+
+    public function test_change_tag_dot_uk(): void
+    {
+        $api = $this->createApi([
+            $this->successResponse(['domain' => 'example.co.uk']),
+        ]);
+
+        $api->changeTagDotUk('example.co.uk', 'NOMINET');
+
+        $this->assertRequestSent(0, '/Domain/ChangeTag/DotUK', ['Domain' => 'example.co.uk', 'NewTag' => 'NOMINET']);
+    }
+
+    public function test_change_tag_dot_uk_throws_on_failure(): void
+    {
+        $api = $this->createApi([
+            $this->failureResponse('Unexpected ERROR: Tech department has been notified!', 107015),
+        ]);
+
+        $this->expectException(ProvisionFunctionError::class);
+        $this->expectExceptionMessage('Tech department has been notified');
+
+        $api->changeTagDotUk('example.co.uk', 'DETAGGED');
     }
 
     /**
-     * @param array<int,Response|\Throwable> $responses
+     * @param array<int,\GuzzleHttp\Psr7\Response|\Throwable> $responses
      */
     protected function createApi(array $responses): InternetBSApi
     {
@@ -125,49 +267,6 @@ class InternetBSApiTest extends TestCase
             'password' => 'testpass',
             'sandbox' => true,
         ]));
-    }
-
-    /**
-     * @param array<int,Response|\Throwable> $responses Returned in the order the requests are sent
-     */
-    protected function createClient(array $responses): Client
-    {
-        $this->requestHistory = [];
-
-        $stack = HandlerStack::create(new MockHandler($responses));
-        $stack->push(Middleware::history($this->requestHistory));
-
-        return new Client(['handler' => $stack]);
-    }
-
-    protected function checkResponse(string $status, string $domain): Response
-    {
-        return $this->jsonResponse([
-            'transactid' => 'abc123',
-            'status' => $status,
-            'domain' => $domain,
-            'minregperiod' => '1Y',
-            'maxregperiod' => '10Y',
-            'registrarlockallowed' => 'YES',
-            'privatewhoisallowed' => 'YES',
-            'realtimeregistration' => 'YES',
-            'price' => ['ispremium' => 'NO'],
-        ]);
-    }
-
-    protected function failureResponse(string $message, int $code): Response
-    {
-        return $this->jsonResponse([
-            'transactid' => 'abc123',
-            'status' => 'FAILURE',
-            'message' => $message,
-            'code' => $code,
-        ]);
-    }
-
-    protected function jsonResponse(array $data): Response
-    {
-        return new Response(200, ['Content-Type' => 'application/json'], json_encode($data));
     }
 
     protected function assertDacDomain(
@@ -184,5 +283,14 @@ class InternetBSApiTest extends TestCase
         $this->assertSame($canTransfer, $dacDomain->can_transfer);
         $this->assertFalse($dacDomain->is_premium);
         $this->assertSame($description, $dacDomain->description);
+    }
+
+    /**
+     * @param string[] $ips
+     */
+    protected function assertGlueRecord(GlueRecord $glueRecord, string $hostname, array $ips): void
+    {
+        $this->assertSame($hostname, $glueRecord->hostname);
+        $this->assertSame($ips, $glueRecord->ips);
     }
 }

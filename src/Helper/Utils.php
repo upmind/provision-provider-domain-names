@@ -24,11 +24,11 @@ class Utils
      */
     public static function formatDate(?string $date, ?string $format = null, ?string $adjustHours = null): ?string
     {
-        if (empty($date)) {
+        $dateObject = static::parseDate($date, $adjustHours);
+
+        if ($dateObject === null) {
             return null;
         }
-
-        $dateObject = Carbon::parse($date);
 
         if ($adjustHours) {
             $dateObject->addHours($adjustHours);
@@ -39,6 +39,21 @@ class Utils
         }
 
         return $dateObject->toDateTimeString();
+    }
+
+    public static function parseDate(?string $date, ?string $adjustHours = null): ?Carbon
+    {
+        if (empty($date)) {
+            return null;
+        }
+
+        $dateObject = Carbon::parse($date);
+
+        if ($adjustHours) {
+            $dateObject->addHours($adjustHours);
+        }
+
+        return $dateObject;
     }
 
     /**

@@ -18,6 +18,7 @@ use Upmind\ProvisionProviders\DomainNames\Data\ContactData;
 use Upmind\ProvisionProviders\DomainNames\Data\ContactParams;
 use Upmind\ProvisionProviders\DomainNames\Data\DacDomain;
 use Upmind\ProvisionProviders\DomainNames\Data\Enums\ContactType;
+use Upmind\ProvisionProviders\DomainNames\Data\GlueRecord;
 use Upmind\ProvisionProviders\DomainNames\Data\NameserversResult;
 use Upmind\ProvisionProviders\DomainNames\Helper\Utils;
 use Upmind\ProvisionProviders\DomainNames\InternetBS\Data\Configuration;
@@ -429,6 +430,113 @@ class InternetBSApi
         $response = $this->makeRequest('/Domain/Transfer/Initiate', $params);
 
         return (string)$response['transactid'];
+    }
+
+    /**
+     * @return string[] Registry (EPP) statuses, e.g. ok, clientTransferProhibited
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function getRegistryStatuses(string $domainName): array
+    {
+        $response = $this->makeRequest('/Domain/RegistryStatus', ['Domain' => $domainName]);
+
+        return array_values((array)($response['registrystatus'] ?? []));
+    }
+
+    /**
+     * Get the registrant email verification details: email, initiationdate, expirationdate, currentstatus.
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function getRegistrantVerification(string $domainName): array
+    {
+        return $this->makeRequest('/Domain/RegistrantVerification/Info', ['Domain' => $domainName]);
+    }
+
+    /**
+     * Start, or restart, the registrant email verification.
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function sendRegistrantVerification(string $domainName): void
+    {
+        $this->makeRequest('/Domain/RegistrantVerification/Send', ['Domain' => $domainName]);
+    }
+
+    /**
+     * @return GlueRecord[] Hosts (glue records) defined under the domain
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function listGlueRecords(string $domainName): array
+    {
+        $response = $this->makeRequest('/Domain/Host/List', [
+            'Domain' => $domainName,
+            'CompactList' => 'no',
+        ]);
+
+        $glueRecords = [];
+
+        // hosts and their IPs are keyed from 1
+        foreach ((array)($response['host'] ?? []) as $host) {
+            if (empty($host['hostname'])) {
+                continue;
+            }
+
+            $glueRecords[] = GlueRecord::create()
+                ->setHostname($host['hostname'])
+                ->setIps(array_values(array_filter((array)($host['ip'] ?? []))));
+        }
+
+        return $glueRecords;
+    }
+
+    /**
+     * Create the host, or replace its IPs if it already exists.
+     *
+     * @param string[] $ips
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function setGlueRecord(string $domainName, string $hostname, array $ips): void
+    {
+        $exists = false;
+
+        foreach ($this->listGlueRecords($domainName) as $glueRecord) {
+            if (strtolower($glueRecord->hostname) === $hostname) {
+                $exists = true;
+                break;
+            }
+        }
+
+        $this->makeRequest($exists ? '/Domain/Host/Update' : '/Domain/Host/Create', [
+            'Host' => $hostname,
+            'IP_List' => implode(',', $ips),
+        ]);
+    }
+
+    /**
+     * Fails if the host is in use as a name server by any domain.
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function removeGlueRecord(string $hostname): void
+    {
+        $this->makeRequest('/Domain/Host/Delete', ['Host' => $hostname]);
+    }
+
+    /**
+     * Change the IPS tag of a .uk domain, transferring it away to the registrar with that tag.
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function changeTagDotUk(string $domainName, string $newTag): void
+    {
+        $this->makeRequest('/Domain/ChangeTag/DotUK', [
+            'Domain' => $domainName,
+            'NewTag' => $newTag,
+        ]);
     }
 
     /**

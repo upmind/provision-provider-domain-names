@@ -562,14 +562,13 @@ class RealtimeRegisterApi
             'country' => Utils::normalizeCountryCode($contactParams->country_code),
             'postalCode' => $contactParams->postcode,
             'state' => $contactParams->state ?? null,
-            'organization' => $contactParams->organisation ?? null,
             'name' => $contactParams->name ?? $contactParams->organisation,
             'email' => $contactParams->email,
             'voice' => Utils::internationalPhoneToEpp($contactParams->phone),
         ];
 
-        if (empty($contactData['organization'])) {
-            unset($contactData['organization']);
+        if (!empty($contactParams->organisation)) {
+            $contactData['organization'] = $contactParams->organisation;
         }
 
         if (!empty($this->configuration->brand)) {

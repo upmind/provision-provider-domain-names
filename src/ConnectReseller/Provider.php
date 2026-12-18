@@ -24,6 +24,7 @@ use Upmind\ProvisionProviders\DomainNames\Data\AutoRenewParams;
 use Upmind\ProvisionProviders\DomainNames\Data\ContactData;
 use Upmind\ProvisionProviders\DomainNames\Data\ContactParams;
 use Upmind\ProvisionProviders\DomainNames\Data\ContactResult;
+use Upmind\ProvisionProviders\DomainNames\Data\DacDomain;
 use Upmind\ProvisionProviders\DomainNames\Data\DacParams;
 use Upmind\ProvisionProviders\DomainNames\Data\DacResult;
 use Upmind\ProvisionProviders\DomainNames\Data\DomainInfoParams;
@@ -57,10 +58,7 @@ use Upmind\ProvisionProviders\DomainNames\Helper\Utils;
 
 class Provider extends DomainNames implements ProviderInterface
 {
-    /**
-     * @var ConnectResellerConfiguration
-     */
-    protected $configuration;
+    protected ConnectResellerConfiguration $configuration;
 
     /**
      * Customer IDs keyed by email address.
@@ -89,6 +87,11 @@ class Provider extends DomainNames implements ProviderInterface
      */
     private const MAX_CUSTOM_NAMESERVERS = 4;
 
+    /**
+     * Max domains per bulkDomainCheck request
+     */
+    private const DAC_MAX_DOMAINS_PER_REQUEST = 100;
+
     public function __construct(ConnectResellerConfiguration $configuration)
     {
         $this->configuration = $configuration;
@@ -102,14 +105,104 @@ class Provider extends DomainNames implements ProviderInterface
             ->setLogoUrl('https://api.upmind.io/images/logos/provision/connectreseller-logo_2x.png');
     }
 
+    /**
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     * @throws \Throwable
+     */
     public function domainAvailabilityCheck(DacParams $params): DacResult
     {
-        throw $this->errorResult('Operation not supported');
+        $sld = Utils::normalizeSld($params->sld);
+
+        $domains = array_values(array_unique(array_map(static function (string $tld) use ($sld): string {
+            return Utils::getDomain($sld, $tld);
+        }, $params->tlds)));
+
+        $results = [];
+
+        foreach (array_chunk($domains, self::DAC_MAX_DOMAINS_PER_REQUEST) as $domainsChunk) {
+            foreach ($this->_bulkDomainCheck($domainsChunk) as $result) {
+                if (!is_array($result) || empty($result['websiteName'])) {
+                    continue;
+                }
+
+                $results[mb_strtolower((string)$result['websiteName'])] = $result;
+            }
+        }
+
+        $dacDomains = array_map(static function (string $domain) use ($results): DacDomain {
+            $result = $results[$domain] ?? null;
+
+            $dacDomain = DacDomain::create()
+                ->setDomain($domain)
+                ->setTld(Utils::getTld($domain));
+
+            $available = filter_var($result['available'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            $domainType = mb_strtolower((string) ($result['domainType'] ?? ''));
+
+            // an available domain must have a known type to be registrable
+            if ($result === null || ($available && !in_array($domainType, ['standard', 'premium'], true))) {
+                return $dacDomain->setCanRegister(false)
+                    ->setCanTransfer(false)
+                    ->setIsPremium(false)
+                    ->setDescription('Unable to determine domain availability');
+            }
+
+            $canRegister = $available;
+            $isPremium = $domainType === 'premium';
+
+            return $dacDomain->setCanRegister($canRegister)
+                // the API doesn't report transfer eligibility; assume a registered domain can be transferred
+                ->setCanTransfer(!$canRegister)
+                ->setIsPremium($isPremium)
+                ->setDescription(sprintf(
+                    '%s is %s to register',
+                    $isPremium ? 'Premium domain' : 'Domain',
+                    $canRegister ? 'available' : 'not available'
+                ));
+        }, $domains);
+
+        return DacResult::create([
+            'domains' => $dacDomains,
+        ]);
+    }
+
+    /**
+     * Check availability of up to 100 domains in a single request.
+     *
+     * @param string[] $domains
+     *
+     * @return array<int, array> E.g., [['websiteName' => 'example.com', 'domainType' => 'Standard', 'available' => true]]
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     * @throws \Throwable
+     */
+    protected function _bulkDomainCheck(array $domains): array
+    {
+        try {
+            $response = $this->_callApi([
+                'websiteNames' => implode(',', $domains),
+            ], 'bulkDomainCheck');
+        } catch (ProvisionFunctionError $e) {
+            // statusCode 400 can be returned when domains are unavailable; keep the results if they were returned
+            $response = Arr::get($e->getDebug(), 'response_data');
+
+            if (!is_array(Arr::get($response, 'responseData'))) {
+                throw $e;
+            }
+        }
+
+        $results = $response['responseData'] ?? null;
+
+        if (!is_array($results)) {
+            $this->errorResult('Unexpected bulk domain check response', [], ['response_data' => $response]);
+        }
+
+        return $results;
     }
 
     public function poll(PollParams $params): PollResult
     {
-        throw $this->errorResult('Operation not supported');
+        $this->errorResult('Operation not supported');
     }
 
     public function register(RegisterDomainParams $params): DomainResult
@@ -179,7 +272,7 @@ class Provider extends DomainNames implements ProviderInterface
             ?? null;
 
         if (!$contact) {
-            throw $this->errorResult('Contact details are required to initiate transfer');
+            $this->errorResult('Contact details are required to initiate transfer');
         }
 
         $eppCode = $params->epp_code ?? '0000';
@@ -187,7 +280,7 @@ class Provider extends DomainNames implements ProviderInterface
 
         $transferResponse = $this->_initiateTransfer($customerId, $domainName, $eppCode);
 
-        throw $this->errorResult('Domain transfer initiated', [], ['response_data' => $transferResponse]);
+        $this->errorResult('Domain transfer initiated', [], ['response_data' => $transferResponse]);
     }
 
     public function renew(RenewParams $params): DomainResult
@@ -262,7 +355,7 @@ class Provider extends DomainNames implements ProviderInterface
 
     public function updateIpsTag(IpsTagParams $params): ResultData
     {
-        throw $this->errorResult('Operation not supported!');
+        $this->errorResult('Operation not supported!');
     }
 
     public function updateRegistrantContact(UpdateDomainContactParams $params): ContactResult
@@ -333,7 +426,7 @@ class Provider extends DomainNames implements ProviderInterface
 
     public function setAutoRenew(AutoRenewParams $params): DomainResult
     {
-        throw $this->errorResult('The requested operation not supported', $params);
+        $this->errorResult('The requested operation not supported', $params);
     }
 
     /**
@@ -384,7 +477,7 @@ class Provider extends DomainNames implements ProviderInterface
         if ($assertActive && !array_intersect(['Active', 'Locked'], $statuses)) {
             $message = 'Domain is not active';
 
-            throw $this->errorResult(
+            $this->errorResult(
                 $message,
                 $info->toArray(),
                 ['response_data' => $domainData]
@@ -503,7 +596,7 @@ class Provider extends DomainNames implements ProviderInterface
             if (!in_array($statusCode, [200, 1000])) {
                 $errorMessage = $this->getResponseErrorMessage($responseData);
 
-                throw $this->errorResult(
+                $this->errorResult(
                     sprintf('Provider API %s error: %s', $statusCode, $errorMessage),
                     [],
                     ['response_data' => $responseData],
@@ -534,7 +627,7 @@ class Provider extends DomainNames implements ProviderInterface
                 $responseData = $this->getResponseData($response);
                 $errorMessage = $this->getResponseErrorMessage($responseData);
 
-                throw $this->errorResult(
+                $this->errorResult(
                     sprintf('Provider API error: %s', $errorMessage),
                     [],
                     ['response_data' => $responseData],
@@ -707,10 +800,10 @@ class Provider extends DomainNames implements ProviderInterface
 
             if (Str::contains($message, 'invalid AuthCode')) {
                 // epp code invalid
-                throw $this->errorResult('Invalid EPP Code', [], ['response_data' => $transferData]);
+                $this->errorResult('Invalid EPP Code', [], ['response_data' => $transferData]);
             }
 
-            throw $this->errorResult(
+            $this->errorResult(
                 sprintf('Provider API %s error: %s', $transferData['responseData']['statusCode'], $message),
                 [],
                 ['response_data' => $transferData],
@@ -749,7 +842,7 @@ class Provider extends DomainNames implements ProviderInterface
             }
 
             if (empty($expiryDate)) {
-                throw $this->errorResult(sprintf('Transfer %s: %s', $status, $reason), [], ['response_data' => $checkData]);
+                $this->errorResult(sprintf('Transfer %s: %s', $status, $reason), [], ['response_data' => $checkData]);
             }
 
             return $checkData;

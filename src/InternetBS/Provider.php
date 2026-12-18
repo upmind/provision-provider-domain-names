@@ -180,9 +180,28 @@ class Provider extends DomainNames implements ProviderInterface
         $eppCode = $params->epp_code ?: '0000';
 
         try {
-            return $this->_getInfo($domainName, 'Domain active in registrar account');
+            $domainInfo = $this->api()->getDomainInfo($domainName);
+        } catch (ProvisionFunctionError $e) {
+            if (!$this->errorIsDomainNotFound($e)) {
+                throw $e;
+            }
+
+            $domainInfo = null; // not in the account: initiate the transfer below
         } catch (Throwable $e) {
-            // domain not active - continue below
+            // e.g. a timeout: do not initiate a paid transfer
+            $this->handleException($e);
+        }
+
+        if ($domainInfo !== null) {
+            // Domain/Info succeeds while a transfer is pending, without contacts, nameservers or dates
+            if (in_array('PENDING TRANSFER', $domainInfo['statuses'], true)) {
+                $this->errorResult(
+                    'Domain transfer in progress',
+                    array_merge(['statuses' => $domainInfo['statuses']], $this->getTransferStatus($domainName))
+                );
+            }
+
+            return DomainResult::create($domainInfo)->setMessage('Domain active in registrar account');
         }
 
         if (!Arr::has($params, 'registrant.register')) {
@@ -596,6 +615,29 @@ class Provider extends DomainNames implements ProviderInterface
         $domainInfo = $this->api()->getDomainInfo($domainName);
 
         return DomainResult::create($domainInfo)->setMessage($message);
+    }
+
+    /**
+     * Latest transfer status, e.g. "Pending Execution" or "Pending refund" for a cancelled transfer.
+     *
+     * Empty if the transfer history is not available.
+     *
+     * @return array<string,string>
+     */
+    private function getTransferStatus(string $domainName): array
+    {
+        try {
+            $latest = $this->api()->getLatestTransferHistory($domainName);
+        } catch (Throwable $e) {
+            return [];
+        }
+
+        return array_filter([
+            'transfer_status' => $latest['statusmessage'] ?? null,
+            'transfer_status_date' => isset($latest['date'])
+                ? trim($latest['date'] . ' ' . ($latest['time'] ?? ''))
+                : null,
+        ]);
     }
 
     /**

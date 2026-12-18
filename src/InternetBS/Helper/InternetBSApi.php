@@ -470,6 +470,19 @@ class InternetBSApi
     }
 
     /**
+     * Latest entry of the domain's transfer history, e.g. `['date' => '2026/12/17', 'statusmessage' => 'Pending refund', ...]`.
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function getLatestTransferHistory(string $domainName): ?array
+    {
+        $response = $this->makeRequest('/Domain/Transfer/History', [], ['Domain' => $domainName]);
+        $history = array_values((array)($response['history'] ?? []));
+
+        return $history ? end($history) : null;
+    }
+
+    /**
      * @return string[] Registry (EPP) statuses, e.g. ok, clientTransferProhibited
      *
      * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError

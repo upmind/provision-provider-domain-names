@@ -24,6 +24,7 @@ use Upmind\ProvisionProviders\DomainNames\Data\AutoRenewParams;
 use Upmind\ProvisionProviders\DomainNames\Data\ContactData;
 use Upmind\ProvisionProviders\DomainNames\Data\ContactParams;
 use Upmind\ProvisionProviders\DomainNames\Data\ContactResult;
+use Upmind\ProvisionProviders\DomainNames\Data\DacDomain;
 use Upmind\ProvisionProviders\DomainNames\Data\DacParams;
 use Upmind\ProvisionProviders\DomainNames\Data\DacResult;
 use Upmind\ProvisionProviders\DomainNames\Data\DomainInfoParams;
@@ -57,10 +58,7 @@ use Upmind\ProvisionProviders\DomainNames\Helper\Utils;
 
 class Provider extends DomainNames implements ProviderInterface
 {
-    /**
-     * @var ConnectResellerConfiguration
-     */
-    protected $configuration;
+    protected ConnectResellerConfiguration $configuration;
 
     /**
      * Customer IDs keyed by email address.
@@ -89,6 +87,11 @@ class Provider extends DomainNames implements ProviderInterface
      */
     private const MAX_CUSTOM_NAMESERVERS = 4;
 
+    /**
+     * Max domains per bulkDomainCheck request
+     */
+    private const DAC_MAX_DOMAINS_PER_REQUEST = 100;
+
     public function __construct(ConnectResellerConfiguration $configuration)
     {
         $this->configuration = $configuration;
@@ -102,9 +105,99 @@ class Provider extends DomainNames implements ProviderInterface
             ->setLogoUrl('https://api.upmind.io/images/logos/provision/connectreseller-logo_2x.png');
     }
 
+    /**
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     * @throws \Throwable
+     */
     public function domainAvailabilityCheck(DacParams $params): DacResult
     {
-        throw $this->errorResult('Operation not supported');
+        $sld = Utils::normalizeSld($params->sld);
+
+        $domains = array_values(array_unique(array_map(static function (string $tld) use ($sld): string {
+            return Utils::getDomain($sld, $tld);
+        }, $params->tlds)));
+
+        $results = [];
+
+        foreach (array_chunk($domains, self::DAC_MAX_DOMAINS_PER_REQUEST) as $domainsChunk) {
+            foreach ($this->_bulkDomainCheck($domainsChunk) as $result) {
+                if (!is_array($result) || empty($result['websiteName'])) {
+                    continue;
+                }
+
+                $results[mb_strtolower((string)$result['websiteName'])] = $result;
+            }
+        }
+
+        $dacDomains = array_map(static function (string $domain) use ($results): DacDomain {
+            $result = $results[$domain] ?? null;
+
+            $dacDomain = DacDomain::create()
+                ->setDomain($domain)
+                ->setTld(Utils::getTld($domain));
+
+            $available = filter_var($result['available'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            $domainType = mb_strtolower((string) ($result['domainType'] ?? ''));
+
+            // an available domain must have a known type to be registrable
+            if ($result === null || ($available && !in_array($domainType, ['standard', 'premium'], true))) {
+                return $dacDomain->setCanRegister(false)
+                    ->setCanTransfer(false)
+                    ->setIsPremium(false)
+                    ->setDescription('Unable to determine domain availability');
+            }
+
+            $canRegister = $available;
+            $isPremium = $domainType === 'premium';
+
+            return $dacDomain->setCanRegister($canRegister)
+                // the API doesn't report transfer eligibility; assume a registered domain can be transferred
+                ->setCanTransfer(!$canRegister)
+                ->setIsPremium($isPremium)
+                ->setDescription(sprintf(
+                    '%s is %s to register',
+                    $isPremium ? 'Premium domain' : 'Domain',
+                    $canRegister ? 'available' : 'not available'
+                ));
+        }, $domains);
+
+        return DacResult::create([
+            'domains' => $dacDomains,
+        ]);
+    }
+
+    /**
+     * Check availability of up to 100 domains in a single request.
+     *
+     * @param string[] $domains
+     *
+     * @return array<int, array> E.g., [['websiteName' => 'example.com', 'domainType' => 'Standard', 'available' => true]]
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     * @throws \Throwable
+     */
+    protected function _bulkDomainCheck(array $domains): array
+    {
+        try {
+            $response = $this->_callApi([
+                'websiteNames' => implode(',', $domains),
+            ], 'bulkDomainCheck');
+        } catch (ProvisionFunctionError $e) {
+            // statusCode 400 can be returned when domains are unavailable; keep the results if they were returned
+            $response = Arr::get($e->getDebug(), 'response_data');
+
+            if (!is_array(Arr::get($response, 'responseData'))) {
+                throw $e;
+            }
+        }
+
+        $results = $response['responseData'] ?? null;
+
+        if (!is_array($results)) {
+            $this->errorResult('Unexpected bulk domain check response', [], ['response_data' => $response]);
+        }
+
+        return $results;
     }
 
     public function poll(PollParams $params): PollResult

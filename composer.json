@@ -75,7 +75,10 @@
                 ],
                 "ignore-id": [
                     "PKSA-f7y1-63y2-26n7",
-                    "PKSA-4m8w-st5d-6d84"
+                    "PKSA-4m8w-st5d-6d84",
+                    "PKSA-s9y9-sdrj-61sj",
+                    "PKSA-z26z-pvg7-6wn1",
+                    "PKSA-z72b-191g-gkwd"
                 ]
             }
         }

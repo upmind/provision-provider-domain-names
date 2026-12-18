@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Upmind\ProvisionProviders\DomainNames\Tests\Unit\InternetBS;
 
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Psr7\Request;
 use Psr\Log\AbstractLogger;
 use Psr\Log\NullLogger;
 use ReflectionMethod;
@@ -18,6 +20,7 @@ use Upmind\ProvisionProviders\DomainNames\Data\RemoveGlueRecordParams;
 use Upmind\ProvisionProviders\DomainNames\Data\ResendVerificationParams;
 use Upmind\ProvisionProviders\DomainNames\Data\SetGlueRecordParams;
 use Upmind\ProvisionProviders\DomainNames\Data\StatusResult;
+use Upmind\ProvisionProviders\DomainNames\Data\TransferParams;
 use Upmind\ProvisionProviders\DomainNames\Data\VerificationStatusParams;
 use Upmind\ProvisionProviders\DomainNames\InternetBS\Data\Configuration;
 use Upmind\ProvisionProviders\DomainNames\InternetBS\Helper\InternetBSApi;
@@ -107,6 +110,126 @@ class ProviderTest extends TestCase
         $this->expectExceptionMessage('Invalid API key and/or Password');
 
         $provider->getStatus($this->domainParams(DomainInfoParams::class));
+    }
+
+    public function test_transfer_returns_active_domain_without_initiating_transfer(): void
+    {
+        $provider = $this->createProvider([
+            $this->domainInfoResponse('example.com', '2099/12/31'),
+        ]);
+
+        $result = $provider->transfer($this->transferParams());
+
+        $this->assertSame('Domain active in registrar account', $result->getMessage());
+        $this->assertCount(1, $this->requestHistory);
+        $this->assertRequestSent(0, '/Domain/Info', ['Domain' => 'example.com']);
+    }
+
+    public function test_transfer_in_progress_while_transfer_is_pending(): void
+    {
+        $provider = $this->createProvider([
+            $this->pendingTransferInfoResponse('example.com'),
+            $this->transferHistoryResponse('example.com', [
+                ['2026/12/17', 'Transfer fee has been paid', 'TransferPaid'],
+                ['2026/12/17', 'Pending refund', 'PendingRefund'],
+            ]),
+        ]);
+
+        try {
+            $provider->transfer($this->transferParams());
+
+            $this->fail('Expected ProvisionFunctionError');
+        } catch (ProvisionFunctionError $e) {
+            $this->assertSame('Domain transfer in progress', $e->getMessage());
+            $this->assertSame([
+                'statuses' => ['PENDING TRANSFER'],
+                'transfer_status' => 'Pending refund',
+                'transfer_status_date' => '2026/12/17 14:33:56',
+            ], $e->getData());
+        }
+
+        $this->assertCount(2, $this->requestHistory);
+        $this->assertRequestSent(1, '/Domain/Transfer/History', ['Domain' => 'example.com']);
+    }
+
+    public function test_transfer_in_progress_without_transfer_history(): void
+    {
+        $provider = $this->createProvider([
+            $this->pendingTransferInfoResponse('example.com'),
+            $this->failureResponse('Internal error', 107015),
+        ]);
+
+        try {
+            $provider->transfer($this->transferParams());
+
+            $this->fail('Expected ProvisionFunctionError');
+        } catch (ProvisionFunctionError $e) {
+            $this->assertSame('Domain transfer in progress', $e->getMessage());
+            $this->assertSame(['statuses' => ['PENDING TRANSFER']], $e->getData());
+        }
+
+        $this->assertCount(2, $this->requestHistory);
+    }
+
+    public function test_transfer_initiates_transfer_for_domain_not_in_account(): void
+    {
+        $provider = $this->createProvider([
+            $this->failureResponse('Permission denied! "example.com" permission is not granted.', 100005),
+            $this->successResponse(['currency' => 'USD', 'product' => [['status' => 'SUCCESS', 'domain' => 'example.com']]]),
+        ]);
+
+        try {
+            $provider->transfer($this->transferParams());
+
+            $this->fail('Expected ProvisionFunctionError');
+        } catch (ProvisionFunctionError $e) {
+            $this->assertSame('Transfer for example.com domain successfully created!', $e->getMessage());
+            $this->assertSame(['transaction_id' => 'abc123'], $e->getData());
+        }
+
+        $this->assertCount(2, $this->requestHistory);
+
+        $request = $this->requestHistory[1]['request'];
+        parse_str((string)$request->getBody(), $body);
+
+        $this->assertSame($this->expectedBaseUrl() . '/Domain/Transfer/Initiate', (string)$request->getUri());
+        $this->assertSame('example.com', $body['Domain']);
+        $this->assertSame('example-epp-code', $body['transferAuthInfo']);
+    }
+
+    public function test_transfer_does_not_initiate_transfer_on_api_error(): void
+    {
+        $provider = $this->createProvider([
+            $this->failureResponse('Invalid API key and/or Password', 107002),
+        ]);
+
+        try {
+            $provider->transfer($this->transferParams());
+
+            $this->fail('Expected ProvisionFunctionError');
+        } catch (ProvisionFunctionError $e) {
+            $this->assertStringContainsString('Invalid API key and/or Password', $e->getMessage());
+        }
+
+        $this->assertCount(1, $this->requestHistory);
+    }
+
+    public function test_transfer_does_not_initiate_transfer_on_connection_error(): void
+    {
+        $provider = $this->createProvider([
+            new ConnectException('Connection timed out', new Request('POST', 'https://example.com/Domain/Info')),
+        ]);
+
+        try {
+            $provider->transfer($this->transferParams());
+
+            $this->fail('Expected ProvisionFunctionError');
+        } catch (ProvisionFunctionError $e) {
+            $this->assertSame('Unexpected Provider Error', $e->getMessage());
+            $this->assertInstanceOf(ConnectException::class, $e->getPrevious());
+        }
+
+        $this->assertCount(1, $this->requestHistory);
     }
 
     public function test_get_verification_status(): void
@@ -323,6 +446,32 @@ class ProviderTest extends TestCase
         $property->setValue($provider, $api);
 
         return $provider;
+    }
+
+    protected function transferParams(): TransferParams
+    {
+        $contact = [
+            'register' => [
+                'name' => 'Test User',
+                'email' => 'domains-test@example.com',
+                'phone' => '+44.2071234567',
+                'address1' => '1 Test St',
+                'city' => 'London',
+                'postcode' => 'SW1A 1AA',
+                'country_code' => 'GB',
+            ],
+        ];
+
+        return TransferParams::create([
+            'sld' => 'example',
+            'tld' => 'com',
+            'epp_code' => 'example-epp-code',
+            'renew_years' => 1,
+            'registrant' => $contact,
+            'admin' => $contact,
+            'tech' => $contact,
+            'billing' => $contact,
+        ]);
     }
 
     /**

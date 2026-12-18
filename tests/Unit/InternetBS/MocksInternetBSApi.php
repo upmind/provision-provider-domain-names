@@ -120,6 +120,49 @@ trait MocksInternetBSApi
     }
 
     /**
+     * Domain/Transfer/History, oldest entry first.
+     *
+     * @param array<int,array{0:string,1:string,2:string}> $entries [date, statusmessage, statuscode]
+     */
+    protected function transferHistoryResponse(string $domain, array $entries): Response
+    {
+        return $this->successResponse([
+            'domain' => $domain,
+            'history' => array_map(function (array $entry): array {
+                return [
+                    'date' => $entry[0],
+                    'time' => '14:33:56',
+                    'statusmessage' => $entry[1],
+                    'statuscode' => $entry[2],
+                    'additionaldata' => '',
+                ];
+            }, $entries),
+        ]);
+    }
+
+    /**
+     * Domain/Info while a transfer into the account is pending.
+     */
+    protected function pendingTransferInfoResponse(string $domain): Response
+    {
+        return $this->successResponse([
+            'domain' => $domain,
+            'expirationdate' => 'n/a',
+            'registrationdate' => 'n/a',
+            'paiduntil' => 'n/a',
+            'registrarlock' => 'NOTADMITTED',
+            'autorenew' => 'NO',
+            'privatewhois' => 'DISABLED',
+            'whoisprivacy' => 'off',
+            'domainstatus' => 'PENDING TRANSFER',
+            'transfercancelable' => 'Yes',
+            'transferresendauthmailpossible' => 'No',
+            'transferstatusname' => 'Pending Execution',
+            'price' => ['ispremium' => 'NO'],
+        ]);
+    }
+
+    /**
      * @param string $expirationDate Y/m/d, as returned by the API
      */
     protected function domainInfoResponse(string $domain, string $expirationDate): Response

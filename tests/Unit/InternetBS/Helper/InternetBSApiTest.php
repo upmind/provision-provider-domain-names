@@ -151,6 +151,31 @@ class InternetBSApiTest extends TestCase
         $this->assertCount(0, $this->requestHistory);
     }
 
+    public function test_get_latest_transfer_history(): void
+    {
+        $api = $this->createApi([
+            $this->transferHistoryResponse('example.com', [
+                ['2026/12/16', 'Transfer fee has been paid', 'TransferPaid'],
+                ['2026/12/17', 'Pending Execution', 'PendingExecution'],
+            ]),
+        ]);
+
+        $latest = $api->getLatestTransferHistory('example.com');
+
+        $this->assertSame('Pending Execution', $latest['statusmessage']);
+        $this->assertSame('2026/12/17', $latest['date']);
+        $this->assertRequestSent(0, '/Domain/Transfer/History', ['Domain' => 'example.com']);
+    }
+
+    public function test_get_latest_transfer_history_empty(): void
+    {
+        $api = $this->createApi([
+            $this->transferHistoryResponse('example.com', []),
+        ]);
+
+        $this->assertNull($api->getLatestTransferHistory('example.com'));
+    }
+
     public function test_get_registry_statuses(): void
     {
         $api = $this->createApi([

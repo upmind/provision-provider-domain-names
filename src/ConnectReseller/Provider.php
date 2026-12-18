@@ -202,7 +202,7 @@ class Provider extends DomainNames implements ProviderInterface
 
     public function poll(PollParams $params): PollResult
     {
-        throw $this->errorResult('Operation not supported');
+        $this->errorResult('Operation not supported');
     }
 
     public function register(RegisterDomainParams $params): DomainResult
@@ -272,7 +272,7 @@ class Provider extends DomainNames implements ProviderInterface
             ?? null;
 
         if (!$contact) {
-            throw $this->errorResult('Contact details are required to initiate transfer');
+            $this->errorResult('Contact details are required to initiate transfer');
         }
 
         $eppCode = $params->epp_code ?? '0000';
@@ -280,7 +280,7 @@ class Provider extends DomainNames implements ProviderInterface
 
         $transferResponse = $this->_initiateTransfer($customerId, $domainName, $eppCode);
 
-        throw $this->errorResult('Domain transfer initiated', [], ['response_data' => $transferResponse]);
+        $this->errorResult('Domain transfer initiated', [], ['response_data' => $transferResponse]);
     }
 
     public function renew(RenewParams $params): DomainResult
@@ -355,7 +355,7 @@ class Provider extends DomainNames implements ProviderInterface
 
     public function updateIpsTag(IpsTagParams $params): ResultData
     {
-        throw $this->errorResult('Operation not supported!');
+        $this->errorResult('Operation not supported!');
     }
 
     public function updateRegistrantContact(UpdateDomainContactParams $params): ContactResult
@@ -426,7 +426,7 @@ class Provider extends DomainNames implements ProviderInterface
 
     public function setAutoRenew(AutoRenewParams $params): DomainResult
     {
-        throw $this->errorResult('The requested operation not supported', $params);
+        $this->errorResult('The requested operation not supported', $params);
     }
 
     /**
@@ -477,7 +477,7 @@ class Provider extends DomainNames implements ProviderInterface
         if ($assertActive && !array_intersect(['Active', 'Locked'], $statuses)) {
             $message = 'Domain is not active';
 
-            throw $this->errorResult(
+            $this->errorResult(
                 $message,
                 $info->toArray(),
                 ['response_data' => $domainData]
@@ -596,7 +596,7 @@ class Provider extends DomainNames implements ProviderInterface
             if (!in_array($statusCode, [200, 1000])) {
                 $errorMessage = $this->getResponseErrorMessage($responseData);
 
-                throw $this->errorResult(
+                $this->errorResult(
                     sprintf('Provider API %s error: %s', $statusCode, $errorMessage),
                     [],
                     ['response_data' => $responseData],
@@ -627,7 +627,7 @@ class Provider extends DomainNames implements ProviderInterface
                 $responseData = $this->getResponseData($response);
                 $errorMessage = $this->getResponseErrorMessage($responseData);
 
-                throw $this->errorResult(
+                $this->errorResult(
                     sprintf('Provider API error: %s', $errorMessage),
                     [],
                     ['response_data' => $responseData],
@@ -800,10 +800,10 @@ class Provider extends DomainNames implements ProviderInterface
 
             if (Str::contains($message, 'invalid AuthCode')) {
                 // epp code invalid
-                throw $this->errorResult('Invalid EPP Code', [], ['response_data' => $transferData]);
+                $this->errorResult('Invalid EPP Code', [], ['response_data' => $transferData]);
             }
 
-            throw $this->errorResult(
+            $this->errorResult(
                 sprintf('Provider API %s error: %s', $transferData['responseData']['statusCode'], $message),
                 [],
                 ['response_data' => $transferData],
@@ -842,7 +842,7 @@ class Provider extends DomainNames implements ProviderInterface
             }
 
             if (empty($expiryDate)) {
-                throw $this->errorResult(sprintf('Transfer %s: %s', $status, $reason), [], ['response_data' => $checkData]);
+                $this->errorResult(sprintf('Transfer %s: %s', $status, $reason), [], ['response_data' => $checkData]);
             }
 
             return $checkData;

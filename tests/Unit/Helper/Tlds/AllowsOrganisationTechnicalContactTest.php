@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace Upmind\ProvisionProviders\DomainNames\Tests\Unit\RealtimeRegister\Helper\Tlds;
+namespace Upmind\ProvisionProviders\DomainNames\Tests\Unit\Helper\Tlds;
 
 use PHPUnit\Framework\TestCase;
-use Upmind\ProvisionProviders\DomainNames\RealtimeRegister\Helper\Tlds\AllowsOrganisationTechnicalContact;
+use Upmind\ProvisionProviders\DomainNames\Helper\Tlds\AllowsOrganisationTechnicalContact;
 
 class AllowsOrganisationTechnicalContactTest extends TestCase
 {

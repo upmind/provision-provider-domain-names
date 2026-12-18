@@ -49,6 +49,7 @@ use Upmind\ProvisionProviders\DomainNames\Data\SetGlueRecordParams;
 use Upmind\ProvisionProviders\DomainNames\Data\RemoveGlueRecordParams;
 use Upmind\ProvisionProviders\DomainNames\Data\GlueRecordsResult;
 use Upmind\ProvisionProviders\DomainNames\Data\StatusResult;
+use Upmind\ProvisionProviders\DomainNames\Helper\Tlds\ContactAllowed;
 use Upmind\ProvisionProviders\DomainNames\OpusDNS\Data\Configuration;
 use Upmind\ProvisionProviders\DomainNames\OpusDNS\Helper\OpusDnsApi;
 use Upmind\ProvisionProviders\DomainNames\Helper\Utils;
@@ -222,7 +223,9 @@ class Provider extends DomainNames implements ProviderInterface
         $contacts = [
             ContactType::REGISTRANT => $params->registrant->register,
             ContactType::ADMIN => $params->admin->register ?? $params->registrant->register,
-            ContactType::TECH => $params->tech->register ?? $params->registrant->register,
+            ContactType::TECH => ContactAllowed::isContactAllowedForTech($params->tech, $params->tld)
+                ? $params->tech->register
+                : $params->registrant->register,
             ContactType::BILLING => $params->billing->register ?? $params->registrant->register,
         ];
 
@@ -272,7 +275,9 @@ class Provider extends DomainNames implements ProviderInterface
         $contacts = [
             ContactType::REGISTRANT => $params->registrant->register,
             ContactType::ADMIN => $params->admin->register ?? $params->registrant->register,
-            ContactType::TECH => $params->tech->register ?? $params->registrant->register,
+            ContactType::TECH => ContactAllowed::isContactAllowedForTech($params->tech, $params->tld)
+                ? $params->tech->register
+                : $params->registrant->register,
             ContactType::BILLING => $params->billing->register ?? $params->registrant->register,
         ];
 

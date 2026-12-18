@@ -2,7 +2,7 @@
 
 declare(strict_types = 1);
 
-namespace Upmind\ProvisionProviders\DomainNames\RealtimeRegister\Helper\Tlds;
+namespace Upmind\ProvisionProviders\DomainNames\Helper\Tlds;
 
 use Upmind\ProvisionProviders\DomainNames\Helper\Utils;
 

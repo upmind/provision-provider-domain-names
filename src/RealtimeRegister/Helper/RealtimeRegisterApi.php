@@ -21,8 +21,8 @@ use Upmind\ProvisionProviders\DomainNames\Data\Enums\ContactType;
 use Upmind\ProvisionProviders\DomainNames\Data\NameserversResult;
 use Upmind\ProvisionProviders\DomainNames\Helper\Tlds\NoEppCodeTransfer;
 use Upmind\ProvisionProviders\DomainNames\Helper\Utils;
+use Upmind\ProvisionProviders\DomainNames\Helper\Tlds\AllowsOrganisationTechnicalContact;
 use Upmind\ProvisionProviders\DomainNames\RealtimeRegister\Data\Configuration;
-use Upmind\ProvisionProviders\DomainNames\RealtimeRegister\Helper\Tlds\AllowsOrganisationTechnicalContact;
 
 /**
  * Class RealtimeRegisterApi

@@ -194,6 +194,19 @@ class ProviderTest extends TestCase
         $this->assertSame('Smith', $this->getRequestBodyAt(2)['last_name']);
     }
 
+    public function test_register_si_tech_fallback_to_registrant_keeps_registrant_organisation(): void
+    {
+        $provider = $this->createProviderWithMockedResponses($this->registerResponses('example.si'));
+
+        $params = $this->registerParams('si');
+        $params['tech'] = ['id' => 'existing-tech-handle'];
+
+        $provider->register(RegisterDomainParams::create($params));
+
+        $this->assertSame('Example Ltd', $this->getRequestBodyAt(0)['org']);
+        $this->assertArrayNotHasKey('org', $this->getRequestBodyAt(2));
+    }
+
     public function test_register_com_sends_tech_contact_with_organisation(): void
     {
         $provider = $this->createProviderWithMockedResponses($this->registerResponses('example.com'));

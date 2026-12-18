@@ -21,7 +21,7 @@ use Upmind\ProvisionProviders\DomainNames\Data\Enums\ContactType;
 use Upmind\ProvisionProviders\DomainNames\Data\NameserversResult;
 use Upmind\ProvisionProviders\DomainNames\Helper\Tlds\NoEppCodeTransfer;
 use Upmind\ProvisionProviders\DomainNames\Helper\Utils;
-use Upmind\ProvisionProviders\DomainNames\Helper\Tlds\AllowsOrganisationTechnicalContact;
+use Upmind\ProvisionProviders\DomainNames\Helper\Tlds\AllowedContact;
 use Upmind\ProvisionProviders\DomainNames\RealtimeRegister\Data\Configuration;
 
 /**
@@ -505,8 +505,7 @@ class RealtimeRegisterApi
                 $body['contacts'][] = [
                     'role' => self::CONTACT_TYPE_TECH,
                     'handle' => $this->createContact(
-                        $contactParams,
-                        AllowsOrganisationTechnicalContact::tldIsSupported($tld) === false
+                        AllowedContact::normaliseTechContact($contactParams, $tld)
                     ),
                 ];
                 break;
@@ -540,12 +539,12 @@ class RealtimeRegisterApi
      * @throws \Propaganistas\LaravelPhone\Exceptions\NumberParseException
      * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
      */
-    public function createContact(ContactParams $params, bool $removeOrganisationField = false): string
+    public function createContact(ContactParams $params): string
     {
         $handle = uniqid();
         $command = "v2/customers/{$this->configuration->customer}/contacts/{$handle}";
 
-        $body = $this->setContactParams($params, $removeOrganisationField);
+        $body = $this->setContactParams($params);
         $this->makeRequest($command, null, $body, "POST");
 
         return $handle;
@@ -555,7 +554,7 @@ class RealtimeRegisterApi
      * @throws \Propaganistas\LaravelPhone\Exceptions\NumberParseException
      * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
      */
-    private function setContactParams(ContactParams $contactParams, bool $removeOrganisationField = false): array
+    private function setContactParams(ContactParams $contactParams): array
     {
         $contactData = [
             'addressLine' => [$contactParams->address1],
@@ -569,7 +568,7 @@ class RealtimeRegisterApi
             'voice' => Utils::internationalPhoneToEpp($contactParams->phone),
         ];
 
-        if ($removeOrganisationField) {
+        if (empty($contactData['organization'])) {
             unset($contactData['organization']);
         }
 

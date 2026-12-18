@@ -43,7 +43,7 @@ use Upmind\ProvisionProviders\DomainNames\Data\ResendVerificationResult;
 use Upmind\ProvisionProviders\DomainNames\Data\SetGlueRecordParams;
 use Upmind\ProvisionProviders\DomainNames\Data\RemoveGlueRecordParams;
 use Upmind\ProvisionProviders\DomainNames\Data\GlueRecordsResult;
-use Upmind\ProvisionProviders\DomainNames\Helper\Tlds\AllowsOrganisationTechnicalContact;
+use Upmind\ProvisionProviders\DomainNames\Helper\Tlds\AllowedContact;
 use Upmind\ProvisionProviders\DomainNames\Helper\Utils;
 use Upmind\ProvisionProviders\DomainNames\RealtimeRegister\Data\Configuration;
 use Upmind\ProvisionProviders\DomainNames\RealtimeRegister\Helper\RealtimeRegisterApi;
@@ -191,8 +191,7 @@ class Provider extends DomainNames implements ProviderInterface
                 $this->errorResult('Tech contact data is required!');
             }
             $techID = $this->api()->createContact(
-                $params['tech']['register'],
-                AllowsOrganisationTechnicalContact::tldIsSupported($tld) === false
+                AllowedContact::normaliseTechContact($params['tech']['register'], $tld)
             );
         }
 

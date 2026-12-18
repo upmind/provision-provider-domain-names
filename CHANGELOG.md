@@ -2,6 +2,12 @@
 
 All notable changes to the package will be documented in this file.
 
+## Unreleased
+
+- Fix OpusDNS provider to remove `org` from the technical contact in `.si` tld register, transfer and contact update operations.
+- Add `AllowedContact` TLD helper to normalise contacts that a TLD does not allow as an organisation. Realtime Register and OpusDNS use it for the `.si` technical contact.
+- Update Realtime Register provider to add the `organization` field only when non-empty.
+
 ## [v2.12.95](https://github.com/upmind-automation/provision-provider-domain-names/releases/tag/v2.12.95) - 2026-12-19
 
 - Add ConnectReseller `domainAvailabilityCheck()`

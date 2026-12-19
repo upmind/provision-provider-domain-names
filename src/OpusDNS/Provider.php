@@ -49,9 +49,10 @@ use Upmind\ProvisionProviders\DomainNames\Data\SetGlueRecordParams;
 use Upmind\ProvisionProviders\DomainNames\Data\RemoveGlueRecordParams;
 use Upmind\ProvisionProviders\DomainNames\Data\GlueRecordsResult;
 use Upmind\ProvisionProviders\DomainNames\Data\StatusResult;
+use Upmind\ProvisionProviders\DomainNames\Helper\Tlds\AllowedContact;
+use Upmind\ProvisionProviders\DomainNames\Helper\Utils;
 use Upmind\ProvisionProviders\DomainNames\OpusDNS\Data\Configuration;
 use Upmind\ProvisionProviders\DomainNames\OpusDNS\Helper\OpusDnsApi;
-use Upmind\ProvisionProviders\DomainNames\Helper\Utils;
 
 class Provider extends DomainNames implements ProviderInterface
 {
@@ -222,7 +223,10 @@ class Provider extends DomainNames implements ProviderInterface
         $contacts = [
             ContactType::REGISTRANT => $params->registrant->register,
             ContactType::ADMIN => $params->admin->register ?? $params->registrant->register,
-            ContactType::TECH => $params->tech->register ?? $params->registrant->register,
+            ContactType::TECH => AllowedContact::normaliseTechContact(
+                $params->tech->register ?? $params->registrant->register,
+                $params->tld
+            ),
             ContactType::BILLING => $params->billing->register ?? $params->registrant->register,
         ];
 
@@ -272,7 +276,10 @@ class Provider extends DomainNames implements ProviderInterface
         $contacts = [
             ContactType::REGISTRANT => $params->registrant->register,
             ContactType::ADMIN => $params->admin->register ?? $params->registrant->register,
-            ContactType::TECH => $params->tech->register ?? $params->registrant->register,
+            ContactType::TECH => AllowedContact::normaliseTechContact(
+                $params->tech->register ?? $params->registrant->register,
+                $params->tld
+            ),
             ContactType::BILLING => $params->billing->register ?? $params->registrant->register,
         ];
 
@@ -360,7 +367,9 @@ class Provider extends DomainNames implements ProviderInterface
 
             $contact = $this->api()->updateDomainContact(
                 $domainName,
-                $params->contact,
+                $contactType->equals(ContactType::TECH())
+                    ? AllowedContact::normaliseTechContact($params->contact, $params->tld)
+                    : $params->contact,
                 $providerContactType
             );
 

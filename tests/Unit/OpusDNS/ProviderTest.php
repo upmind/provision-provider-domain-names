@@ -11,8 +11,11 @@ use GuzzleHttp\Middleware;
 use GuzzleHttp\Psr7\Response;
 use ReflectionProperty;
 use Upmind\ProvisionBase\Exception\ProvisionFunctionError;
+use Upmind\ProvisionProviders\DomainNames\Data\RegisterDomainParams;
 use Upmind\ProvisionProviders\DomainNames\Data\RemoveGlueRecordParams;
 use Upmind\ProvisionProviders\DomainNames\Data\SetGlueRecordParams;
+use Upmind\ProvisionProviders\DomainNames\Data\TransferParams;
+use Upmind\ProvisionProviders\DomainNames\Data\UpdateContactParams;
 use Upmind\ProvisionProviders\DomainNames\OpusDNS\Data\Configuration;
 use Upmind\ProvisionProviders\DomainNames\OpusDNS\Helper\OpusDnsApi;
 use Upmind\ProvisionProviders\DomainNames\OpusDNS\Provider;
@@ -177,5 +180,161 @@ class ProviderTest extends TestCase
 
         // Only the delete attempt was made; nameservers were not touched
         $this->assertSame(['DELETE /v1/hosts/ns1.example.com'], $this->getRequestLines());
+    }
+
+    public function test_register_si_sends_tech_contact_without_organisation(): void
+    {
+        $provider = $this->createProviderWithMockedResponses($this->registerResponses('example.si'));
+
+        $provider->register(RegisterDomainParams::create($this->registerParams('si')));
+
+        $this->assertSame('Example Ltd', $this->getRequestBodyAt(0)['org']);
+        $this->assertArrayNotHasKey('org', $this->getRequestBodyAt(2));
+        $this->assertSame('Jane', $this->getRequestBodyAt(2)['first_name']);
+        $this->assertSame('Smith', $this->getRequestBodyAt(2)['last_name']);
+    }
+
+    public function test_register_si_tech_fallback_to_registrant_keeps_registrant_organisation(): void
+    {
+        $provider = $this->createProviderWithMockedResponses($this->registerResponses('example.si'));
+
+        $params = $this->registerParams('si');
+        $params['tech'] = ['id' => 'existing-tech-handle'];
+
+        $provider->register(RegisterDomainParams::create($params));
+
+        $this->assertSame('Example Ltd', $this->getRequestBodyAt(0)['org']);
+        $this->assertArrayNotHasKey('org', $this->getRequestBodyAt(2));
+    }
+
+    public function test_register_com_sends_tech_contact_with_organisation(): void
+    {
+        $provider = $this->createProviderWithMockedResponses($this->registerResponses('example.com'));
+
+        $provider->register(RegisterDomainParams::create($this->registerParams('com')));
+
+        $this->assertSame('Example Ltd', $this->getRequestBodyAt(2)['org']);
+    }
+
+    public function test_transfer_si_sends_tech_contact_without_organisation(): void
+    {
+        $provider = $this->createProviderWithMockedResponses([
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::domainNotFoundResponse('example.si'), 404),
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::contactResponse()),
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::contactResponse()),
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::contactResponse()),
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::contactResponse()),
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::domainTransferResponse('example.si')),
+        ]);
+
+        $params = $this->registerParams('si');
+        unset($params['renew_years'], $params['nameservers']);
+        $params['epp_code'] = 'ABC123456';
+
+        try {
+            $provider->transfer(TransferParams::create($params));
+            $this->fail('Expected ProvisionFunctionError');
+        } catch (ProvisionFunctionError $e) {
+            $this->assertStringContainsString('successfully created', $e->getMessage());
+        }
+
+        $this->assertSame('Example Ltd', $this->getRequestBodyAt(1)['org']);
+        $this->assertArrayNotHasKey('org', $this->getRequestBodyAt(3));
+    }
+
+    public function test_update_tech_contact_si_sends_contact_without_organisation(): void
+    {
+        $provider = $this->createProviderWithMockedResponses($this->updateContactResponses('example.si'));
+
+        $provider->updateContact($this->updateContactParams('si', 'tech'));
+
+        $this->assertArrayNotHasKey('org', $this->getRequestBodyAt(1));
+    }
+
+    public function test_update_admin_contact_si_sends_contact_with_organisation(): void
+    {
+        $provider = $this->createProviderWithMockedResponses($this->updateContactResponses('example.si'));
+
+        $provider->updateContact($this->updateContactParams('si', 'admin'));
+
+        $this->assertSame('Example Ltd', $this->getRequestBodyAt(1)['org']);
+    }
+
+    /**
+     * @return Response[] Domain data, contact creation, domain update, domain info.
+     */
+    protected function updateContactResponses(string $domainName): array
+    {
+        return [
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::domainResponse(['name' => $domainName])),
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::contactResponse()),
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::domainResponse(['name' => $domainName])),
+            OpusDnsResponseFactory::jsonResponse(
+                OpusDnsResponseFactory::domainResponse(['name' => $domainName, 'contacts' => []])
+            ),
+        ];
+    }
+
+    protected function updateContactParams(string $tld, string $contactType): UpdateContactParams
+    {
+        return UpdateContactParams::create([
+            'sld' => 'example',
+            'tld' => $tld,
+            'contact' => $this->registerParams($tld)['tech']['register'],
+            'contact_type' => $contactType,
+        ]);
+    }
+
+    /**
+     * @return Response[] Contact creation (registrant, admin, tech, billing), registration, domain info.
+     */
+    protected function registerResponses(string $domainName): array
+    {
+        return [
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::contactResponse()),
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::contactResponse()),
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::contactResponse()),
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::contactResponse()),
+            OpusDnsResponseFactory::jsonResponse(OpusDnsResponseFactory::domainResponse(['name' => $domainName])),
+            OpusDnsResponseFactory::jsonResponse(
+                OpusDnsResponseFactory::domainResponse(['name' => $domainName, 'contacts' => []])
+            ),
+        ];
+    }
+
+    /**
+     * Register params where every contact is a company with a named person.
+     */
+    protected function registerParams(string $tld): array
+    {
+        $contact = ['register' => [
+            'name' => 'Jane Smith',
+            'organisation' => 'Example Ltd',
+            'email' => 'jane@example.com',
+            'phone' => '+447700900123',
+            'address1' => '1 Example Street',
+            'city' => 'London',
+            'postcode' => 'SW1A 1AA',
+            'country_code' => 'GB',
+        ]];
+
+        return [
+            'sld' => 'example',
+            'tld' => $tld,
+            'renew_years' => 1,
+            'registrant' => $contact,
+            'admin' => $contact,
+            'tech' => $contact,
+            'billing' => $contact,
+            'nameservers' => [
+                'ns1' => ['host' => 'ns1.example.com'],
+                'ns2' => ['host' => 'ns2.example.com'],
+            ],
+        ];
+    }
+
+    protected function getRequestBodyAt(int $index): array
+    {
+        return json_decode((string) $this->requestHistory[$index]['request']->getBody(), true);
     }
 }

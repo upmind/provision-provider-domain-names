@@ -2,9 +2,10 @@
 
 All notable changes to the package will be documented in this file.
 
-## Unreleased
+## [v2.36.0](https://github.com/upmind-automation/provision-provider-domain-names/releases/tag/v2.36.0) - 2026-12-19
 
 - Add ConnectReseller `domainAvailabilityCheck()`
+- Fix Ascio logo URL
 
 ## [v2.35.0](https://github.com/upmind-automation/provision-provider-domain-names/releases/tag/v2.35.0) - 2026-12-02
 

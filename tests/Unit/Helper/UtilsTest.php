@@ -36,6 +36,12 @@ class UtilsTest extends TestCase
             'negative offset is applied once' => ['2026-12-16 10:00:00', null, '-3', '2026-12-16 07:00:00'],
             'offset crossing midnight' => ['2026-12-16 22:00:00', null, '5', '2026-12-17 03:00:00'],
             'zero offset' => ['2026-12-16 10:00:00', null, '0', '2026-12-16 10:00:00'],
+            'positive fractional offset' => ['2026-12-16 10:00:00', null, '5.5', '2026-12-16 15:30:00'],
+            'negative fractional offset' => ['2026-12-16 10:00:00', null, '-3.5', '2026-12-16 06:30:00'],
+            'quarter hour offset' => ['2026-12-16 10:00:00', null, '-0.75', '2026-12-16 09:15:00'],
+            'signed offset with decimals' => ['2026-12-16 10:00:00', null, '+08.00', '2026-12-16 18:00:00'],
+            'non-numeric offset is ignored' => ['2026-12-16 10:00:00', null, 'abc', '2026-12-16 10:00:00'],
+            'empty offset is ignored' => ['2026-12-16 10:00:00', null, '', '2026-12-16 10:00:00'],
             'custom format' => ['2026-12-16 10:00:00', 'Y-m-d', null, '2026-12-16'],
             'custom format with offset' => ['2026-12-16 10:00:00', 'Y-m-d H:i', '-3', '2026-12-16 07:00'],
         ];

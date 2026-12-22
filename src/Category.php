@@ -10,6 +10,7 @@ use GuzzleHttp\Middleware;
 use Psr\Http\Message\MessageInterface;
 use Psr\Log\LogLevel;
 use Upmind\ProvisionBase\Provider\BaseCategory;
+use Upmind\ProvisionBase\Provider\Contract\LogsDebugData;
 use Upmind\ProvisionBase\Provider\DataSet\AboutData;
 use Upmind\ProvisionBase\Provider\DataSet\ResultData;
 use Upmind\ProvisionProviders\DomainNames\Data\ContactResult;
@@ -173,6 +174,10 @@ abstract class Category extends BaseCategory
     {
         $stack = HandlerStack::create();
         $stack->push(Middleware::history($this->guzzleHistory));
+
+        if (!$debugLog || !$this instanceof LogsDebugData) {
+            return $stack;
+        }
 
         $rewindMessageBody = function (MessageInterface $message) {
             $message->getBody()->rewind();

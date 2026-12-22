@@ -96,7 +96,6 @@ class Provider extends DomainNames implements ProviderInterface
     }
 
     /**
-     * @throws \Throwable
      * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
      * @throws \Throwable
      */

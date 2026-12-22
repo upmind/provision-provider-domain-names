@@ -450,7 +450,7 @@ class ProviderTest extends TestCase
         $getStack = new ReflectionMethod($provider, 'getGuzzleHandlerStack');
         $getStack->setAccessible(true);
         /** @var HandlerStack $stack */
-        $stack = $getStack->invoke($provider);
+        $stack = $getStack->invoke($provider, true); // debug logging on
         $stack->setHandler(new MockHandler([$this->domainInfoResponse('example.com', '2099/12/31')]));
 
         $configuration = new ReflectionProperty($provider, 'configuration');

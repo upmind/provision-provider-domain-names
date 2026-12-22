@@ -32,9 +32,11 @@ class CentralNicResellerApi
     protected CentralNicResellerClient $client;
 
     /**
-     * @param string $registrar Deprecated, CentralNicResellerApi is now used for CentralNic Reseller only
+     * @param string $registrar @deprecated, CentralNicResellerApi is now used for CentralNic Reseller only
      *
      * @throws \Exception
+     *
+     * @phpstan-ignore-next-line Unused $registrar kept for backwards compatibility
      */
     public function __construct(Configuration $configuration, LoggerInterface $logger, string $registrar = 'cnr')
     {

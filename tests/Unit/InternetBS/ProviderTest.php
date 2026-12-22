@@ -9,6 +9,7 @@ use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Psr7\Request;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\AbstractLogger;
 use Psr\Log\NullLogger;
 use ReflectionMethod;
@@ -123,6 +124,72 @@ class ProviderTest extends TestCase
         $this->assertSame('Domain active in registrar account', $result->getMessage());
         $this->assertCount(1, $this->requestHistory);
         $this->assertRequestSent(0, '/Domain/Info', ['Domain' => 'example.com']);
+    }
+
+    /**
+     * @dataProvider transferCompleteStatusProvider
+     */
+    #[DataProvider('transferCompleteStatusProvider')]
+    public function test_transfer_complete_for_domain_in_account(string $domainStatus): void
+    {
+        $provider = $this->createProvider([
+            $this->domainInfoResponse('example.com', '2099/12/31', $domainStatus),
+        ]);
+
+        $result = $provider->transfer($this->transferParams());
+
+        $this->assertSame('Domain active in registrar account', $result->getMessage());
+        $this->assertCount(1, $this->requestHistory);
+    }
+
+    public static function transferCompleteStatusProvider(): array
+    {
+        return [
+            'registered' => ['REGISTERED'],
+            'registrar locked' => ['REGISTRAR LOCKED'],
+            'pending trade' => ['PENDING TRADE'],
+            'on hold' => ['ON HOLD'],
+            'expired, any case' => ['Expired'],
+        ];
+    }
+
+    /**
+     * @dataProvider transferIncompleteStatusProvider
+     */
+    #[DataProvider('transferIncompleteStatusProvider')]
+    public function test_transfer_not_complete_for_unexpected_status(string $domainStatus, string $expectedMessage): void
+    {
+        $provider = $this->createProvider([
+            $this->domainInfoResponse('example.com', '2099/12/31', $domainStatus),
+        ]);
+
+        try {
+            $provider->transfer($this->transferParams());
+
+            $this->fail('Expected ProvisionFunctionError');
+        } catch (ProvisionFunctionError $e) {
+            $this->assertSame($expectedMessage, $e->getMessage());
+            $this->assertSame(['statuses' => [$domainStatus]], $e->getData());
+        }
+
+        // Does not initiate a transfer
+        $this->assertCount(1, $this->requestHistory);
+    }
+
+    public static function transferIncompleteStatusProvider(): array
+    {
+        return [
+            'outgoing transfer' => [
+                'Outgoing transfer',
+                'Domain transfer not complete: unexpected domain status OUTGOING TRANSFER',
+            ],
+            'pending registration' => [
+                'PENDING REGISTRATION',
+                'Domain transfer not complete: unexpected domain status PENDING REGISTRATION',
+            ],
+            'unknown' => ['UNKNOWN', 'Domain transfer not complete: unexpected domain status UNKNOWN'],
+            'empty' => ['', 'Domain transfer not complete: unexpected domain status N/A'],
+        ];
     }
 
     public function test_transfer_in_progress_while_transfer_is_pending(): void

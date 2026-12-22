@@ -4,18 +4,24 @@ declare(strict_types=1);
 
 namespace Upmind\ProvisionProviders\DomainNames\Moniker;
 
+use GuzzleHttp\Client;
 use Upmind\ProvisionBase\Provider\DataSet\AboutData;
-use Upmind\ProvisionProviders\DomainNames\CentralNicReseller\Helper\CentralNicResellerApi;
-use Upmind\ProvisionProviders\DomainNames\CentralNicReseller\Provider as CentralNicResellerProvider;
+use Upmind\ProvisionProviders\DomainNames\InternetBS\Provider as InternetBSProvider;
 use Upmind\ProvisionProviders\DomainNames\Moniker\Data\Configuration;
+use Upmind\ProvisionProviders\DomainNames\Moniker\Helper\MonikerApi;
 
 /**
  * Moniker provider.
  *
- * Moniker is using the same API as CentralNic Reseller, so it extends it, but passing 'MONIKER' as the registrar.
+ * Moniker runs on the Internet.bs platform.
  */
-class Provider extends CentralNicResellerProvider
+class Provider extends InternetBSProvider
 {
+    /**
+     * @var MonikerApi|null The API instance for interacting with Moniker
+     */
+    protected $api;
+
     public function __construct(Configuration $configuration)
     {
         parent::__construct($configuration);
@@ -32,17 +38,22 @@ class Provider extends CentralNicResellerProvider
             ->setLogoUrl('https://api.upmind.io/images/logos/provision/moniker-logo.svg');
     }
 
-    /**
-     * @throws \Exception
-     */
-    protected function api(): CentralNicResellerApi
+    protected function api(): MonikerApi
     {
         if (isset($this->api)) {
             return $this->api;
         }
 
-        $this->api = new CentralNicResellerApi($this->configuration, $this->getLogger(), 'MONIKER');
+        $client = new Client([
+            'headers' => [
+                'User-Agent' => 'Upmind/ProvisionProviders/DomainNames/MonikerApi',
+            ],
+            'connect_timeout' => 10,
+            'timeout' => 60,
+            'verify' => true,
+            'handler' => $this->getGuzzleHandlerStack(),
+        ]);
 
-        return $this->api;
+        return $this->api = new MonikerApi($client, $this->configuration);
     }
 }

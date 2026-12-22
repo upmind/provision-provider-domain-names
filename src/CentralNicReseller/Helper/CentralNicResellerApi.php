@@ -19,21 +19,15 @@ class CentralNicResellerApi
     protected CentralNicResellerClient $client;
 
     /**
+     * @param string $registrar @deprecated, CentralNicResellerApi is now used for CentralNic Reseller only
+     *
      * @throws \Exception
+     *
+     * @phpstan-ignore-next-line Unused $registrar kept for backwards compatibility
      */
     public function __construct(Configuration $configuration, LoggerInterface $logger, string $registrar = 'cnr')
     {
-        switch (mb_strtolower($registrar)) {
-            case 'moniker':
-                $registrar = 'MONIKER'; // Use MONIKER for Moniker registrar
-                break;
-            case 'centralnic-reseller':
-            case 'cnr':
-            default:
-                $registrar = 'CNR'; // CNR is the default registrar
-        }
-
-        $this->client = $this->establishConnection($configuration, $logger, $registrar);
+        $this->client = $this->establishConnection($configuration, $logger);
     }
 
     public function __destruct()

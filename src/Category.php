@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace Upmind\ProvisionProviders\DomainNames;
 
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\MessageFormatter;
+use GuzzleHttp\Middleware;
+use Psr\Http\Message\MessageInterface;
+use Psr\Log\LogLevel;
 use Upmind\ProvisionBase\Provider\BaseCategory;
 use Upmind\ProvisionBase\Provider\DataSet\AboutData;
 use Upmind\ProvisionBase\Provider\DataSet\ResultData;
@@ -36,6 +41,7 @@ use Upmind\ProvisionProviders\DomainNames\Data\SetGlueRecordParams;
 use Upmind\ProvisionProviders\DomainNames\Data\RemoveGlueRecordParams;
 use Upmind\ProvisionProviders\DomainNames\Data\GlueRecordsResult;
 use Upmind\ProvisionProviders\DomainNames\Data\StatusResult;
+use Upmind\ProvisionProviders\DomainNames\Helper\RedactingLogger;
 
 abstract class Category extends BaseCategory
 {
@@ -159,4 +165,31 @@ abstract class Category extends BaseCategory
      * along with the expiry date and raw provider statuses.
      */
     abstract public function getStatus(DomainInfoParams $params): StatusResult;
+
+    /**
+     * Same stack as the base, but logs through a logger that masks credentials.
+     */
+    protected function getGuzzleHandlerStack(bool $debugLog = false): HandlerStack
+    {
+        $stack = HandlerStack::create();
+        $stack->push(Middleware::history($this->guzzleHistory));
+
+        $rewindMessageBody = function (MessageInterface $message) {
+            $message->getBody()->rewind();
+            return $message;
+        };
+
+        $stack->push(Middleware::mapRequest($rewindMessageBody), 'Rewind-Request-Stream-After-Logging');
+        $stack->push(Middleware::mapResponse($rewindMessageBody), 'Rewind-Response-Stream-After-Logging');
+        $stack->push(
+            Middleware::log(
+                new RedactingLogger($this->getLogger()),
+                new MessageFormatter(MessageFormatter::DEBUG . PHP_EOL),
+                LogLevel::DEBUG
+            ),
+            'Logger'
+        );
+
+        return $stack;
+    }
 }

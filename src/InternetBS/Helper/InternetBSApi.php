@@ -6,13 +6,16 @@ namespace Upmind\ProvisionProviders\DomainNames\InternetBS\Helper;
 
 use GuzzleHttp\Client;
 use GuzzleHttp\Promise\Promise;
+use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Promise\Utils as PromiseUtils;
 use GuzzleHttp\Psr7\Response;
+use InvalidArgumentException;
 use Upmind\ProvisionBase\Exception\ProvisionFunctionError;
 use Upmind\ProvisionProviders\DomainNames\Data\ContactData;
 use Upmind\ProvisionProviders\DomainNames\Data\ContactParams;
 use Upmind\ProvisionProviders\DomainNames\Data\DacDomain;
 use Upmind\ProvisionProviders\DomainNames\Data\Enums\ContactType;
+use Upmind\ProvisionProviders\DomainNames\Data\GlueRecord;
 use Upmind\ProvisionProviders\DomainNames\Data\NameserversResult;
 use Upmind\ProvisionProviders\DomainNames\Helper\Utils;
 use Upmind\ProvisionProviders\DomainNames\InternetBS\Data\Configuration;
@@ -42,13 +45,22 @@ class InternetBSApi
 
     public function getApiBaseUrl(): string
     {
-        return $this->configuration->sandbox
+        return $this->configuration->isSandbox()
             ? 'https://testapi.internet.bs'
             : 'https://api.internet.bs';
     }
 
     /**
+     * POST (recommended by the API) sends $body and the credentials as a form body.
+     * GET sends $query and the credentials in the URL.
+     * The API does not read JSON request bodies.
+     *
+     * @param array|null $query URL query parameters (GET: also the command parameters)
+     * @param array|null $body Command parameters, sent as the POST form body
+     * @param string $method HTTP method; POST (recommended) or GET
+     *
      * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     * @throws \InvalidArgumentException
      */
     public function asyncRequest(
         string $command,
@@ -56,20 +68,41 @@ class InternetBSApi
         ?array $body = null,
         string $method = 'POST'
     ): Promise {
+        // Do not allow HTTP methods other than POST and GET
+        if ($method !== 'POST' && $method !== 'GET') {
+            throw new InvalidArgumentException('Invalid HTTP method: ' . $method);
+        }
+
         $url = sprintf('%s/%s', $this->getApiBaseUrl(), ltrim($command, '/'));
 
-        $query = array_merge($query, [
-            'ApiKey' => $this->configuration->api_key,
-            'Password' => $this->configuration->password,
-            'ResponseFormat' => 'JSON'
-        ]);
-
-        $requestParams = [
-            'query' => $query
+        $requestCredentials = [
+            'ApiKey' => $this->configuration->getApiKey(),
+            'Password' => $this->configuration->getPassword(),
         ];
 
-        if ($body) {
-            $requestParams['json'] = $body;
+        $requestResponseFormat = [
+            'ResponseFormat' => 'JSON'
+        ];
+
+        if ($method === 'GET') {
+            $queryParams = array_merge($query ?? [], $requestCredentials, $requestResponseFormat);
+
+            $requestParams = [
+                'query' => $queryParams
+            ];
+        } else {
+            $formParams = array_merge($body ?? [], $requestCredentials, $requestResponseFormat);
+
+            $requestParams = [
+                'query' => $query ?? [],
+                'form_params' => $formParams
+            ];
+        }
+
+        foreach ($requestParams as $key => $requestParam) {
+            if (empty($requestParam)) {
+                unset($requestParams[$key]);
+            }
         }
 
         /** @var \GuzzleHttp\Promise\Promise $promise */
@@ -90,7 +123,10 @@ class InternetBSApi
     }
 
     /**
+     * @see asyncRequest()
+     *
      * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     * @throws \InvalidArgumentException
      */
     public function makeRequest(
         string $command,
@@ -127,7 +163,7 @@ class InternetBSApi
 
     protected function getResponseErrorMessage($responseData): ?string
     {
-        if ($responseData['status'] == 'FAILURE') {
+        if (strtolower($responseData['status'] ?? '') === 'failure') {
             if (isset($responseData['message'])) {
                 $errorMessage = $responseData['message'];
             } elseif (isset($responseData['product']) && isset($responseData['product'][0]['message'])) {
@@ -141,16 +177,24 @@ class InternetBSApi
     }
 
     /**
+     * Check the domains concurrently, since the API checks one domain per request.
+     *
+     * A domain whose check fails (e.g. unsupported extension) is returned as not available with the error
+     * as its description, so it doesn't fail the other domains. If every check fails (e.g. invalid
+     * credentials), the first error is thrown.
+     *
      * @param string[] $domains
      *
      * @return DacDomain[]
      *
      * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     * @throws \InvalidArgumentException
+     * @throws \Throwable
      */
     public function checkMultipleDomains(array $domains)
     {
         $promises = array_map(function ($domain) {
-            return $this->asyncRequest('/Domain/Check', ['Domain' => $domain])
+            return $this->asyncRequest('/Domain/Check', [], ['Domain' => $domain])
                 ->then(function (array $result) {
                     $canRegister = $result['status'] === 'AVAILABLE';
                     $canTransfer = $result['status'] === 'UNAVAILABLE';
@@ -158,10 +202,6 @@ class InternetBSApi
                         'Domain is %s to register',
                         $canRegister ? 'available' : 'not available'
                     );
-
-                    if ($result['status'] === 'FAILURE') {
-                        $description = $result['message'] ?? 'Domain not available to register or transfer';
-                    }
 
                     return DacDomain::create([
                         'domain' => $result['domain'],
@@ -174,7 +214,34 @@ class InternetBSApi
                 });
         }, $domains);
 
-        return PromiseUtils::all($promises)->wait();
+        $results = PromiseUtils::settle($promises)->wait();
+
+        $rejected = array_filter($results, function (array $result) {
+            return $result['state'] === PromiseInterface::REJECTED;
+        });
+
+        if (count($rejected) === count($results) && $first = reset($rejected)) {
+            throw $first['reason'];
+        }
+
+        return array_map(function (array $result, string $domain) {
+            if ($result['state'] === PromiseInterface::FULFILLED) {
+                return $result['value'];
+            }
+
+            $error = $result['reason'];
+
+            return DacDomain::create([
+                'domain' => $domain,
+                'description' => $error instanceof ProvisionFunctionError
+                    ? $error->getMessage()
+                    : 'Domain availability check failed',
+                'tld' => Utils::getTld($domain),
+                'can_register' => false,
+                'can_transfer' => false,
+                'is_premium' => false,
+            ]);
+        }, $results, array_values($domains));
     }
 
     /**
@@ -182,7 +249,7 @@ class InternetBSApi
      */
     public function getDomainInfo(string $domainName): array
     {
-        $response = $this->makeRequest('/Domain/Info', ['Domain' => $domainName]);
+        $response = $this->makeRequest('/Domain/Info', [], ['Domain' => $domainName]);
 
         return [
             'id' => 'N/A',
@@ -260,7 +327,7 @@ class InternetBSApi
             $params = array_merge($params, $contactParams);
         }
 
-        $this->makeRequest('/Domain/Create', $params);
+        $this->makeRequest('/Domain/Create', [], $params);
     }
 
     /**
@@ -299,7 +366,7 @@ class InternetBSApi
      */
     public function getDomainEppCode(string $domainName): ?string
     {
-        $response = $this->makeRequest('/Domain/Info', ['Domain' => $domainName]);
+        $response = $this->makeRequest('/Domain/Info', [], ['Domain' => $domainName]);
 
         return $response['transferauthinfo'] ?? null;
     }
@@ -314,7 +381,7 @@ class InternetBSApi
             'AutoRenew' => $autoRenew ? 'YES' : 'NO',
         ];
 
-        $this->makeRequest('/Domain/Update', $params);
+        $this->makeRequest('/Domain/Update', [], $params);
     }
 
     /**
@@ -322,9 +389,9 @@ class InternetBSApi
      */
     public function getRegistrarLockStatus(string $domainName): bool
     {
-        $response = $this->makeRequest('/Domain/RegistrarLock/Status', ['Domain' => $domainName]);
+        $response = $this->makeRequest('/Domain/RegistrarLock/Status', [], ['Domain' => $domainName]);
 
-        return $response['registrar_lock_status'] == 'LOCKED';
+        return strtolower($response['registrar_lock_status'] ?? '') === 'locked';
     }
 
     /**
@@ -337,7 +404,7 @@ class InternetBSApi
             'registrarLock' => $lock ? 'ENABLED' : 'DISABLED',
         ];
 
-        $this->makeRequest('/Domain/Update', $params);
+        $this->makeRequest('/Domain/Update', [], $params);
     }
 
     /**
@@ -350,7 +417,7 @@ class InternetBSApi
             'Ns_list' => implode(', ', $nameServers),
         ];
 
-        $this->makeRequest('/Domain/Update', $params);
+        $this->makeRequest('/Domain/Update', [], $params);
 
         return $this->getDomainInfo($domainName)['ns'];
     }
@@ -369,7 +436,7 @@ class InternetBSApi
 
         $params = array_merge($params, $registrantParams);
 
-        $this->makeRequest('/Domain/Update', $params);
+        $this->makeRequest('/Domain/Update', [], $params);
 
         return $this->getDomainInfo($domainName)['registrant'];
     }
@@ -395,7 +462,7 @@ class InternetBSApi
 
         $params = array_merge($params, $contact);
 
-        $this->makeRequest('/Domain/Update', $params);
+        $this->makeRequest('/Domain/Update', [], $params);
 
         return $this->getDomainInfo($domainName)[$contactType->getValue()];
     }
@@ -410,7 +477,7 @@ class InternetBSApi
             'Period' => $period . 'Y',
         ];
 
-        $this->makeRequest('/Domain/Renew', $params);
+        $this->makeRequest('/Domain/Renew', [], $params);
     }
 
     /**
@@ -429,9 +496,129 @@ class InternetBSApi
             $params = array_merge($params, $contactParams);
         }
 
-        $response = $this->makeRequest('/Domain/Transfer/Initiate', $params);
+        $response = $this->makeRequest('/Domain/Transfer/Initiate', [], $params);
 
         return (string)$response['transactid'];
+    }
+
+    /**
+     * Latest entry of the domain's transfer history, e.g. `['date' => '2026/12/17', 'statusmessage' => 'Pending refund', ...]`.
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function getLatestTransferHistory(string $domainName): ?array
+    {
+        $response = $this->makeRequest('/Domain/Transfer/History', [], ['Domain' => $domainName]);
+        $history = array_values((array)($response['history'] ?? []));
+
+        return $history ? end($history) : null;
+    }
+
+    /**
+     * @return string[] Registry (EPP) statuses, e.g. ok, clientTransferProhibited
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function getRegistryStatuses(string $domainName): array
+    {
+        $response = $this->makeRequest('/Domain/RegistryStatus', [], ['Domain' => $domainName]);
+
+        return array_values((array)($response['registrystatus'] ?? []));
+    }
+
+    /**
+     * Get the registrant email verification details: email, initiationdate, expirationdate, currentstatus.
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function getRegistrantVerification(string $domainName): array
+    {
+        return $this->makeRequest('/Domain/RegistrantVerification/Info', [], ['Domain' => $domainName]);
+    }
+
+    /**
+     * Start, or restart, the registrant email verification.
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function sendRegistrantVerification(string $domainName): void
+    {
+        $this->makeRequest('/Domain/RegistrantVerification/Send', [], ['Domain' => $domainName]);
+    }
+
+    /**
+     * @return GlueRecord[] Hosts (glue records) defined under the domain
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function listGlueRecords(string $domainName): array
+    {
+        $response = $this->makeRequest('/Domain/Host/List', [], [
+            'Domain' => $domainName,
+            'CompactList' => 'no',
+        ]);
+
+        $glueRecords = [];
+
+        // hosts and their IPs are keyed from 1
+        foreach ((array)($response['host'] ?? []) as $host) {
+            if (empty($host['hostname'])) {
+                continue;
+            }
+
+            $glueRecords[] = GlueRecord::create()
+                ->setHostname($host['hostname'])
+                ->setIps(array_values(array_filter((array)($host['ip'] ?? []))));
+        }
+
+        return $glueRecords;
+    }
+
+    /**
+     * Create the host, or replace its IPs if it already exists.
+     *
+     * @param string[] $ips
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function setGlueRecord(string $domainName, string $hostname, array $ips): void
+    {
+        $exists = false;
+
+        foreach ($this->listGlueRecords($domainName) as $glueRecord) {
+            if (strtolower($glueRecord->hostname) === $hostname) {
+                $exists = true;
+                break;
+            }
+        }
+
+        $this->makeRequest($exists ? '/Domain/Host/Update' : '/Domain/Host/Create', [], [
+            'Host' => $hostname,
+            'IP_List' => implode(',', $ips),
+        ]);
+    }
+
+    /**
+     * Fails if the host is in use as a name server by any domain.
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function removeGlueRecord(string $hostname): void
+    {
+        $this->makeRequest('/Domain/Host/Delete', [], ['Host' => $hostname]);
+    }
+
+    /**
+     * Change the IPS tag of a .uk domain, transferring it away to the registrar with that tag.
+     *
+     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     */
+    public function changeTagDotUk(string $domainName, string $newTag): void
+    {
+        $this->makeRequest('/Domain/ChangeTag/DotUK', [], [
+            'Domain' => $domainName,
+            'NewTag' => $newTag,
+        ]);
     }
 
     /**

@@ -56,6 +56,17 @@ use Upmind\ProvisionProviders\DomainNames\Data\GlueRecordsResult;
  */
 class Provider extends DomainNames implements ProviderInterface
 {
+    /**
+     * Domain/Info statuses of a domain that is in the account, i.e. a completed transfer.
+     */
+    protected const TRANSFER_COMPLETE_STATUSES = [
+        'REGISTERED',
+        'REGISTRAR LOCKED',
+        'PENDING TRADE',
+        'ON HOLD',
+        'EXPIRED',
+    ];
+
     protected Configuration $configuration;
 
     /**
@@ -193,11 +204,21 @@ class Provider extends DomainNames implements ProviderInterface
         }
 
         if ($domainInfo !== null) {
+            $status = strtoupper((string)($domainInfo['statuses'][0] ?? ''));
+
             // Domain/Info succeeds while a transfer is pending, without contacts, nameservers or dates
-            if (in_array('PENDING TRANSFER', $domainInfo['statuses'], true)) {
+            if ($status === 'PENDING TRANSFER') {
                 $this->errorResult(
                     'Domain transfer in progress',
                     array_merge(['statuses' => $domainInfo['statuses']], $this->getTransferStatus($domainName))
+                );
+            }
+
+            // e.g. an outgoing transfer or a pending registration
+            if (!in_array($status, static::TRANSFER_COMPLETE_STATUSES, true)) {
+                $this->errorResult(
+                    sprintf('Domain transfer not complete: unexpected domain status %s', $status ?: 'N/A'),
+                    ['statuses' => $domainInfo['statuses']]
                 );
             }
 

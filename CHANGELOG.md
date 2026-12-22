@@ -2,7 +2,13 @@
 
 All notable changes to the package will be documented in this file.
 
-## [v2.12.96](https://github.com/upmind-automation/provision-provider-domain-names/releases/tag/v2.12.96) - 2026-12-19
+## Unreleased
+
+- Update Moniker provider to use the API implementation.
+- Add InternetBS, and Moniker `getStatus()`, `getVerificationStatus()`, `resendVerificationEmail()`, `setGlueRecord()`, `removeGlueRecord()` and `updateIpsTag()` (.uk only)
+- Fix InternetBS `domainAvailabilityCheck()` failing for all domains when one domain check fails, e.g. for an unsupported TLD
+
+## [v2.36.1](https://github.com/upmind-automation/provision-provider-domain-names/releases/tag/v2.36.1) - 2026-12-19
 
 - Update Realtime Register provider to add the `organization` field only when non-empty.
 - Fix OpusDNS provider to remove `org` from the technical contact in `.si` tld register, transfer and contact update operations.

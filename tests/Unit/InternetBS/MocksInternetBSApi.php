@@ -165,7 +165,11 @@ trait MocksInternetBSApi
     /**
      * @param string $expirationDate Y/m/d, as returned by the API
      */
-    protected function domainInfoResponse(string $domain, string $expirationDate): Response
+    protected function domainInfoResponse(
+        string $domain,
+        string $expirationDate,
+        string $domainStatus = 'REGISTRAR LOCKED'
+    ): Response
     {
         $contact = function (string $firstName, string $lastName): array {
             return [
@@ -192,7 +196,7 @@ trait MocksInternetBSApi
             'autorenew' => 'NO',
             'privatewhois' => 'DISABLED',
             'whoisprivacy' => 'off',
-            'domainstatus' => 'REGISTRAR LOCKED',
+            'domainstatus' => $domainStatus,
             'contacts' => [
                 'billing' => $contact('Bill', 'Ing'),
                 'technical' => $contact('Te', 'Ch'),

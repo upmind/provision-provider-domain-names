@@ -47,8 +47,9 @@ class Utils
 
         $dateObject = Carbon::parse($date);
 
-        if ($adjustHours) {
-            $dateObject->addHours($adjustHours);
+        if (is_numeric($adjustHours)) {
+            // In minutes: Carbon 3 does not accept a string, and Carbon 2 drops fractional hours
+            $dateObject->addMinutes((int)round((float) $adjustHours * 60));
         }
 
         return $dateObject;

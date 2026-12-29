@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Upmind\ProvisionProviders\DomainNames\Tests\Unit\LogicBoxes;
 
+use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
+use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use Psr\Http\Message\RequestInterface;
 use Upmind\ProvisionBase\Exception\ProvisionFunctionError;
@@ -92,7 +94,42 @@ class ProviderDomainAvailabilityCheckTest extends TestCase
 
         $domain = $result->domains[0];
         $this->assertDac($domain, 'com', true, false, false);
-        $this->assertStringContainsString('premium check failed', $domain->description);
+        $this->assertStringContainsString('premium status could not be determined', $domain->description);
+        $this->assertStringNotContainsString('Something went wrong', $domain->description);
+    }
+
+    public function test_premium_check_connection_failure_does_not_fail_availability_result(): void
+    {
+        $provider = $this->createProvider([
+            $this->jsonResponse(['example.com' => ['classkey' => 'domcno', 'status' => 'available']]),
+            new ConnectException('Connection timed out', new Request('GET', '/')),
+        ]);
+
+        $result = $provider->domainAvailabilityCheck(DacParams::create([
+            'sld' => 'example',
+            'tlds' => ['com'],
+        ]));
+
+        $this->assertDac($result->domains[0], 'com', true, false, false);
+    }
+
+    public function test_unexpected_premium_response_is_reported_as_undetermined(): void
+    {
+        $provider = $this->createProvider([
+            $this->jsonResponse(['example.com' => ['classkey' => 'domcno', 'status' => 'available']]),
+            $this->jsonResponse([]),
+        ]);
+
+        $result = $provider->domainAvailabilityCheck(DacParams::create([
+            'sld' => 'example',
+            'tlds' => ['com'],
+        ]));
+
+        $this->assertDac($result->domains[0], 'com', true, false, false);
+        $this->assertStringContainsString(
+            'premium status could not be determined',
+            $result->domains[0]->description
+        );
     }
 
     public function test_availability_api_error_throws(): void
@@ -132,7 +169,7 @@ class ProviderDomainAvailabilityCheckTest extends TestCase
     }
 
     /**
-     * @param Response[] $responses
+     * @param array<Response|\Throwable> $responses
      */
     private function createProvider(array $responses): Provider
     {

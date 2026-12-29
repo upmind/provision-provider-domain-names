@@ -133,8 +133,9 @@ class Provider extends DomainNames implements ProviderInterface
 
                     try {
                         $isPremium = $this->isPremiumDomain($domain);
-                    } catch (ProvisionFunctionError $e) {
-                        $description .= ' (premium check failed: ' . $e->getMessage() . ')';
+                    } catch (Throwable $e) {
+                        // keep the availability result; do not expose the raw API error to end users
+                        $description .= ' (premium status could not be determined)';
                     }
 
                     if ($isPremium) {
@@ -143,17 +144,15 @@ class Provider extends DomainNames implements ProviderInterface
                     break;
                 case 'regthroughus':
                     $canTransfer = true;
-                    $description = 'Domain is already registered through this reseller';
+                    $description = 'Domain is already registered';
                     break;
                 case 'regthroughothers':
                     $canTransfer = true;
-                    $description = 'Domain is registered through another registrar';
-                    break;
-                case '':
-                    $description = 'No availability result returned for this domain';
+                    $description = 'Domain is registered and available to transfer';
                     break;
                 default:
-                    $description = sprintf('Domain availability unknown (status: %s)', $status);
+                    // `unknown`, or no result returned for this domain
+                    $description = 'Domain availability could not be determined';
                     break;
             }
 
@@ -183,8 +182,8 @@ class Provider extends DomainNames implements ProviderInterface
     {
         $response = $this->_callApi(['domain-name' => $domain], 'domains/premium-check.json', 'GET');
 
-        if (!is_array($response) || !array_key_exists('premium', $response)) {
-            return false;
+        if (!is_array($response) || !isset($response['premium'])) {
+            throw new UnexpectedValueException('Unexpected premium check response');
         }
 
         return filter_var($response['premium'], FILTER_VALIDATE_BOOLEAN);

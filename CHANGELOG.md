@@ -2,6 +2,10 @@
 
 All notable changes to the package will be documented in this file.
 
+## [v2.37.0](https://github.com/upmind-automation/provision-provider-domain-names/releases/tag/v2.37.0) - 2026-12-29
+
+- Add LogicBoxes `domainAvailabilityCheck()`
+
 ## [v2.36.1](https://github.com/upmind-automation/provision-provider-domain-names/releases/tag/v2.36.1) - 2026-12-19
 
 - Update Realtime Register provider to add the `organization` field only when non-empty.

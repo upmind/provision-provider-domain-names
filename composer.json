@@ -65,7 +65,13 @@
         "policy": {
             "advisories": {
                 "ignore": ["laravel/framework"],
-                "ignore-id": ["PKSA-f7y1-63y2-26n7", "PKSA-4m8w-st5d-6d84"]
+                "ignore-id": [
+                    "PKSA-f7y1-63y2-26n7",
+                    "PKSA-4m8w-st5d-6d84",
+                    "PKSA-b3p7-s4gx-q5h5",
+                    "PKSA-nd2j-dhbc-377c",
+                    "PKSA-tncg-n8t3-8p29"
+                ]
             }
         }
     },

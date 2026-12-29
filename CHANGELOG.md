@@ -2,7 +2,7 @@
 
 All notable changes to the package will be documented in this file.
 
-## Unreleased
+## [v2.37.0](https://github.com/upmind-automation/provision-provider-domain-names/releases/tag/v2.37.0) - 2026-12-29
 
 - Add LogicBoxes `domainAvailabilityCheck()`
 

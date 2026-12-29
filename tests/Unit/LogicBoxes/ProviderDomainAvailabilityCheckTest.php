@@ -113,6 +113,22 @@ class ProviderDomainAvailabilityCheckTest extends TestCase
         $this->assertDac($result->domains[0], 'com', true, false, false);
     }
 
+    public function test_premium_not_supported_is_reported_as_not_premium(): void
+    {
+        $provider = $this->createProvider([
+            $this->jsonResponse(['example.com' => ['classkey' => 'domcno', 'status' => 'available']]),
+            $this->jsonResponse(['status' => 'ERROR', 'message' => 'Premium Domains not supported'], 500),
+        ]);
+
+        $result = $provider->domainAvailabilityCheck(DacParams::create([
+            'sld' => 'example',
+            'tlds' => ['com'],
+        ]));
+
+        $this->assertDac($result->domains[0], 'com', true, false, false);
+        $this->assertSame('Domain is available to register', $result->domains[0]->description);
+    }
+
     public function test_unexpected_premium_response_is_reported_as_undetermined(): void
     {
         $provider = $this->createProvider([

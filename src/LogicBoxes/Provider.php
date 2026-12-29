@@ -204,7 +204,12 @@ class Provider extends DomainNames implements ProviderInterface
                         ? filter_var($response['premium'], FILTER_VALIDATE_BOOLEAN)
                         : null;
                 },
-                function (): ?bool {
+                function (Throwable $e): ?bool {
+                    // returned as an error when premium names cannot be sold, so the name is not premium
+                    if (Str::contains(strtolower($e->getMessage()), 'premium domains not supported')) {
+                        return false;
+                    }
+
                     return null; // a failed premium check must not fail the availability result
                 }
             );

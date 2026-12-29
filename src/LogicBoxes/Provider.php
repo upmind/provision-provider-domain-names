@@ -10,6 +10,8 @@ use DateTimeInterface;
 use Exception;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\Promise\PromiseInterface;
+use GuzzleHttp\Promise\Utils as PromiseUtils;
 use GuzzleHttp\Psr7\Response;
 use UnexpectedValueException;
 use Upmind\ProvisionBase\Provider\Contract\ProviderInterface;
@@ -69,6 +71,13 @@ class Provider extends DomainNames implements ProviderInterface
     protected $contactIds = [];
 
     /**
+     * Shared by all API calls; concurrent requests must use the same client.
+     *
+     * @var Client|null
+     */
+    protected $client;
+
+    /**
      * Max positions for nameservers
      */
     private const MAX_CUSTOM_NAMESERVERS = 4;
@@ -116,11 +125,24 @@ class Provider extends DomainNames implements ProviderInterface
 
         $results = array_change_key_case(is_array($response) ? $response : [], CASE_LOWER);
 
-        $dacDomains = [];
+        $statuses = [];
+        $premiumPromises = [];
         foreach ($tlds as $tld) {
             $domain = Utils::getDomain($sld, $tld);
-            $result = $results[strtolower($domain)] ?? null;
-            $status = strtolower((string)(is_array($result) ? ($result['status'] ?? '') : $result));
+            $result = $results[$domain] ?? null;
+            $statuses[$tld] = strtolower((string)(is_array($result) ? ($result['status'] ?? '') : $result));
+
+            if ($statuses[$tld] === 'available') {
+                $premiumPromises[$tld] = $this->isPremiumDomainPromise($domain);
+            }
+        }
+
+        /** @var array<string, bool|null> $premiumResults */
+        $premiumResults = PromiseUtils::all($premiumPromises)->wait();
+
+        $dacDomains = [];
+        foreach ($statuses as $tld => $status) {
+            $tld = (string)$tld;
 
             $canRegister = false;
             $canTransfer = false;
@@ -129,17 +151,13 @@ class Provider extends DomainNames implements ProviderInterface
             switch ($status) {
                 case 'available':
                     $canRegister = true;
-                    $description = 'Domain is available to register';
+                    $isPremium = $premiumResults[$tld] ?? false;
+                    $description = $isPremium
+                        ? 'Premium domain is available to register'
+                        : 'Domain is available to register';
 
-                    try {
-                        $isPremium = $this->isPremiumDomain($domain);
-                    } catch (Throwable $e) {
-                        // keep the availability result; do not expose the raw API error to end users
+                    if (!isset($premiumResults[$tld])) {
                         $description .= ' (premium status could not be determined)';
-                    }
-
-                    if ($isPremium) {
-                        $description = 'Premium domain is available to register';
                     }
                     break;
                 case 'regthroughus':
@@ -157,7 +175,7 @@ class Provider extends DomainNames implements ProviderInterface
             }
 
             $dacDomains[] = DacDomain::create()
-                ->setDomain($domain)
+                ->setDomain(Utils::getDomain($sld, $tld))
                 ->setTld($tld)
                 ->setCanRegister($canRegister)
                 ->setCanTransfer($canTransfer)
@@ -171,22 +189,25 @@ class Provider extends DomainNames implements ProviderInterface
     }
 
     /**
-     * Determine whether the given domain is a premium name via domains/premium-check.json.
+     * Check for a premium name via domains/premium-check.json.
      *
      * Response e.g. {"premium": "true"} or {"premium": "false"}.
      *
-     * @throws \Throwable
-     * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
+     * @return PromiseInterface Resolves to bool, or null if the premium status could not be determined
      */
-    protected function isPremiumDomain(string $domain): bool
+    protected function isPremiumDomainPromise(string $domain): PromiseInterface
     {
-        $response = $this->_callApi(['domain-name' => $domain], 'domains/premium-check.json', 'GET');
-
-        if (!is_array($response) || !isset($response['premium'])) {
-            throw new UnexpectedValueException('Unexpected premium check response');
-        }
-
-        return filter_var($response['premium'], FILTER_VALIDATE_BOOLEAN);
+        return $this->_callApiPromise(['domain-name' => $domain], 'domains/premium-check.json', 'GET')
+            ->then(
+                function ($response): ?bool {
+                    return is_array($response) && isset($response['premium'])
+                        ? filter_var($response['premium'], FILTER_VALIDATE_BOOLEAN)
+                        : null;
+                },
+                function (): ?bool {
+                    return null; // a failed premium check must not fail the availability result
+                }
+            );
     }
 
     public function poll(PollParams $params): PollResult
@@ -842,14 +863,50 @@ class Provider extends DomainNames implements ProviderInterface
 
     protected function _callApi(array $data, string $path, string $method = 'POST')
     {
-        if ($this->configuration['sandbox']) {
-            $url = 'https://test.httpapi.com/api/';
-        } else {
-            $url = 'https://httpapi.com/api/';
-        }
-        $url .= $path;
+        return $this->_callApiPromise($data, $path, $method)->wait();
+    }
 
-        $client = new Client([
+    /**
+     * @return PromiseInterface Resolves to the decoded response data
+     */
+    protected function _callApiPromise(array $data, string $path, string $method = 'POST'): PromiseInterface
+    {
+        $query = array_merge(
+            $data,
+            ['auth-userid' => $this->configuration['reseller_id'], 'api-key' => $this->configuration['api_key']]
+        );
+        $query = preg_replace('/\%5B\d+\%5D/', '', http_build_query($query));
+
+        return $this->getClient()
+            ->requestAsync($method, $path, ['query' => $query])
+            ->then(function (Response $response) {
+                $responseData = $this->getResponseData($response);
+
+                if (isset($responseData['status'])) {
+                    $status = strtolower($responseData['status']);
+                    if (in_array($status, ['error', 'failed'])) {
+                        $errorMessage = $this->getResponseErrorMessage($response, $responseData);
+
+                        throw $this->errorResult(
+                            sprintf('Provider API %s: %s', $status, $errorMessage),
+                            ['response_data' => $responseData],
+                        );
+                    }
+                }
+
+                return $responseData;
+            })
+            ->otherwise(function (Throwable $e) {
+                $this->handleException($e);
+            });
+    }
+
+    protected function getClient(): Client
+    {
+        return $this->client = $this->client ?? new Client([
+            'base_uri' => $this->configuration['sandbox']
+                ? 'https://test.httpapi.com/api/'
+                : 'https://httpapi.com/api/',
             'headers' => [
                 'Accept' => 'application/json',
                 'Content-Type' => 'multipart/form-data',
@@ -857,49 +914,6 @@ class Provider extends DomainNames implements ProviderInterface
             'http_errors' => true,
             'handler' => $this->getGuzzleHandlerStack(boolval($this->configuration->debug)),
         ]);
-
-        $query = array_merge(
-            $data,
-            ['auth-userid' => $this->configuration['reseller_id'], 'api-key' => $this->configuration['api_key']]
-        );
-        $query = preg_replace('/\%5B\d+\%5D/', '', http_build_query($query));
-
-        try {
-            switch (strtoupper($method)) {
-                case 'GET':
-                case 'DELETE': //fall-through
-                    $response = $client->request($method, $url, [
-                        'query' => $query,
-                    ]);
-                    break;
-                default:
-                    $response = $client->request($method, $url, [
-                        'query' => $query,
-                        // 'body' => $query,
-                    ]);
-                    break;
-            }
-
-            $responseData = $this->getResponseData($response);
-
-            if (isset($responseData['status'])) {
-                $status = strtolower($responseData['status']);
-                if (in_array($status, ['error', 'failed'])) {
-                    $errorMessage = $this->getResponseErrorMessage($response, $responseData);
-
-                    throw $this->errorResult(
-                        sprintf('Provider API %s: %s', $status, $errorMessage),
-                        ['response_data' => $responseData],
-                    );
-                }
-            }
-
-            return $responseData;
-        } catch (Throwable $e) {
-            $this->handleException($e);
-
-            throw $e;
-        }
     }
 
     /**
